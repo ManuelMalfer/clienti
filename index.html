@@ -5115,7 +5115,7 @@ function setRender(){
   const t = pref.tema || "", col = pref.colori || {};
   $("#setBody").innerHTML = `
     <section class="set-sez"><h3>Account</h3>
-      <div class="set-acc"><div><small>Accesso effettuato come</small><b>${esc(email || "–")}</b><small>App versione 6.39 (v6.39)</small></div><button class="btn" type="button" id="setEsci">Esci</button></div></section>
+      <div class="set-acc"><div><small>Accesso effettuato come</small><b>${esc(email || "–")}</b><small>App versione 6.40 (v6.40)</small></div><button class="btn" type="button" id="setEsci">Esci</button></div></section>
     <section class="set-sez"><h3>Notifiche su questo dispositivo</h3><div id="setPush"><p class="pv-hint">Controllo…</p></div></section>
     <section class="set-sez hidden" id="setNov"><h3>Novità Marchi da SharePoint</h3><div id="setNovB"><p class="pv-hint">Controllo…</p></div></section>
     <section class="set-sez"><h3>Dati</h3>
@@ -8611,13 +8611,13 @@ async function rcGenera(){
   const dati = rcDatiIA(); let ok = false;
   if(RC_SERVIZIO && navigator.onLine){
     try{
-      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 30000);
+      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 55000);
       const res = await fetch(RC_SERVIZIO + "/email", { method: "POST", signal: ctl.signal, headers: { Authorization: "Bearer " + await auth.currentUser.getIdToken(), "Content-Type": "application/json" }, body: JSON.stringify(dati) });
       clearTimeout(timer);
       const j = await res.json().catch(() => ({}));
       if(res.ok && j.testo){ r.email.ogg = j.oggetto || r.email.ogg; r.email.testo = rcConFirma(rcSenzaFirma(j.testo)); r.ia = true; ok = true; rc.iaMsg = "Scritta con l’IA: controllala e modificala se serve."; rc.iaErr = false; }
       else rc.iaMsg = "L’IA non ha risposto" + (j.errore ? " (" + j.errore + ")" : " (errore " + res.status + ")") + ": ho scritto l’email con il modello pronto. Controllala.";
-    }catch(err){ rc.iaMsg = "L’IA non è raggiungibile: ho scritto l’email con il modello pronto. Controllala."; }
+    }catch(err){ rc.iaMsg = (err && err.name === "AbortError" ? "L’IA non ha risposto entro un minuto" : "L’IA non è raggiungibile (" + (err && err.message || "errore di rete") + ")") + ": ho scritto l’email con il modello pronto. Controllala."; }
   } else rc.iaMsg = "Senza connessione: ho scritto l’email con il modello pronto. Controllala.";
   if(!ok){ const m = rcModello(dati, r.richiesta, r.tipi); r.email.ogg = m.oggetto; r.email.testo = rcConFirma(m.testo); r.ia = false; rc.iaErr = true; }
   if(!r.email.a) r.email.a = rcA();

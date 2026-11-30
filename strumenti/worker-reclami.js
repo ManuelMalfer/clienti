@@ -146,33 +146,41 @@ async function gemini(env, testo){
   const motivi = []; let chiesto = false;
   // I modelli recenti "pensano" prima di rispondere e il ragionamento conta nel limite di parole: con un limite basso
   // la risposta arrivava tagliata (JSON non leggibile). Ora il limite è alto; se un modello rifiuta le opzioni (400) si riprova senza.
+  // Ragionamento "low": per un'email breve basta e la risposta arriva in pochi secondi (con il ragionamento pieno l'app smetteva di aspettare).
   const corpo = semplice => JSON.stringify({
     contents: [{ role: "user", parts: [{ text: testo }] }],
     generationConfig: semplice ? { temperature: 0.4, maxOutputTokens: 8192 } : { temperature: 0.4, maxOutputTokens: 8192, responseMimeType: "application/json",
+      thinkingConfig: { thinkingLevel: "low" },
       responseSchema: { type: "OBJECT", properties: { oggetto: { type: "STRING" }, testo: { type: "STRING" } }, required: ["oggetto", "testo"] } }
   });
+  // Tempo: in tutto al massimo 38 secondi (l'app aspetta 55), ogni tentativo al massimo 18.
+  const TOTALE = 38000, PER_MODELLO = 18000;
   for(let i = 0; i < modelli.length; i++){
     const m = modelli[i];
-    if(Date.now() - inizio > 22000) break;
+    if(TOTALE - (Date.now() - inizio) < 4000) break;
     // finiti i modelli scritti senza risposta: si aggiungono (una volta) i Flash che Google elenca, al massimo 3
     if(i === modelli.length - 1 && !chiesto){
       chiesto = true;
       try{ (await modelliGoogle(env)).filter(x => !modelli.includes(x)).slice(0, 3).forEach(x => modelli.push(x)); }catch(e){}
     }
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), Math.min(PER_MODELLO, TOTALE - (Date.now() - inizio)));
     const chiama = semplice => fetch(`${env.GEMINI_URL || "https://generativelanguage.googleapis.com"}/v1beta/models/${m}:generateContent`, {
-      method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY }, body: corpo(semplice) });
+      method: "POST", signal: ctl.signal, headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY }, body: corpo(semplice) });
     let res;
     try{
       res = await chiama(false);
       if(res.status === 400) res = await chiama(true);
-    }catch(e){ motivi.push(m + " rete"); continue; }
+    }catch(e){ clearTimeout(timer); motivi.push(m + (ctl.signal.aborted ? " troppo lento" : " rete")); continue; }
     if(!res.ok){
+      clearTimeout(timer);
       motivi.push(m + " " + res.status);
       if(res.status === 401 || res.status === 403) throw new Errore(502, "la chiave di Gemini non è valida");
       continue;   // 404 modello sparito, 429 limite, 5xx sovraccarico: si prova il modello dopo
     }
+    let j;
+    try{ j = await res.json(); }catch(e){ motivi.push(m + (ctl.signal.aborted ? " troppo lento" : " risposta non leggibile")); continue; }
+    finally{ clearTimeout(timer); }
     try{
-      const j = await res.json();
       const c0 = (j.candidates || [])[0] || {};
       const t = (c0.content || {}).parts?.filter(p => !p.thought).map(p => p.text || "").join("") || "";
       const js = t.replace(/^```(?:json)?\s*|\s*```$/g, "").trim();
