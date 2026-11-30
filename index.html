@@ -5115,7 +5115,7 @@ function setRender(){
   const t = pref.tema || "", col = pref.colori || {};
   $("#setBody").innerHTML = `
     <section class="set-sez"><h3>Account</h3>
-      <div class="set-acc"><div><small>Accesso effettuato come</small><b>${esc(email || "–")}</b><small>App versione 6.40 (v6.40)</small></div><button class="btn" type="button" id="setEsci">Esci</button></div></section>
+      <div class="set-acc"><div><small>Accesso effettuato come</small><b>${esc(email || "–")}</b><small>App versione 6.41 (v6.41)</small></div><button class="btn" type="button" id="setEsci">Esci</button></div></section>
     <section class="set-sez"><h3>Notifiche su questo dispositivo</h3><div id="setPush"><p class="pv-hint">Controllo…</p></div></section>
     <section class="set-sez hidden" id="setNov"><h3>Novità Marchi da SharePoint</h3><div id="setNovB"><p class="pv-hint">Controllo…</p></div></section>
     <section class="set-sez"><h3>Dati</h3>
@@ -5214,7 +5214,24 @@ function renderGiro(){
     ${cnHTML(iso)}
     ${giroRichiamiHTML(iso, day)}
   </section></div>`;
+  nomiAdatta($("#giroBody"));
 }
+// v6.41: i nomi dei locali troppo lunghi per le due righe (per esempio sullo schermo largo della Tesla) si rimpiccioliscono
+// finché ci stanno, fino al 65% della grandezza normale (non sotto 11 px); quelli che ci stanno restano come sono.
+function nomiAdatta(box){
+  if(!box) return;
+  requestAnimationFrame(() => box.querySelectorAll(".row-name").forEach(el => {
+    el.style.fontSize = ""; el.style.webkitLineClamp = ""; el.style.lineClamp = "";
+    if(!el.clientHeight || el.scrollHeight <= el.clientHeight + 1) return;
+    const base = parseFloat(getComputedStyle(el).fontSize), min = Math.max(11, base * 0.65);
+    const stringi = da => { let fs = da; el.style.fontSize = fs + "px"; while(el.scrollHeight > el.clientHeight + 1 && fs > min){ fs = Math.max(min, fs - 0.5); el.style.fontSize = fs + "px"; } };
+    stringi(base);
+    // nome lunghissimo che non ci sta nemmeno così: tre righe invece di due
+    if(el.scrollHeight > el.clientHeight + 1){ el.style.webkitLineClamp = "3"; el.style.lineClamp = "3"; stringi(base * 0.85); }
+  }));
+}
+let nomiTimer = 0;
+addEventListener("resize", () => { clearTimeout(nomiTimer); nomiTimer = setTimeout(() => { if(ui.view === "giro") nomiAdatta($("#giroBody")); }, 200); });
 // appuntamenti (richiami) del giorno scelto, di clienti con qualsiasi stato
 function giroRichiamiHTML(iso, day){
   const oggi = localISO(), scad = false;   // dalla v6.29 gli appuntamenti passati restano nel loro giorno (prima: nel giorno corrente come scaduti)
