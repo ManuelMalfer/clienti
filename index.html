@@ -2044,7 +2044,7 @@ dialog.rc-dlg{max-width:720px}
       <label class="field"><span>A (ufficio qualità)</span><input class="input" id="rcsA" type="text" inputmode="email" autocomplete="off"></label>
       <label class="field"><span>Copia a (CC), sempre</span><input class="input" id="rcsCc" type="text" inputmode="email" autocomplete="off" placeholder="es. il tuo responsabile (più indirizzi separati da virgola)"></label>
       <label class="field"><span>Copia anche a, per merce mancante, danneggiata o sbagliata</span><input class="input" id="rcsLog" type="text" inputmode="email" autocomplete="off" placeholder="es. l'indirizzo della logistica"></label>
-      <label class="field"><span>Firma</span><textarea class="input" id="rcsFirma" rows="4"></textarea></label>
+      <label class="field"><span>Firma in fondo all’email (facoltativa)</span><textarea class="input" id="rcsFirma" rows="3" placeholder="Lasciala vuota se Outlook aggiunge già la tua firma"></textarea></label>
       <p class="pv-hint">Gli indirizzi restano solo nel tuo account, non sul sito.</p>
     </div>
     <div class="dlg-foot"><button class="btn" type="button" data-close>Annulla</button><button class="btn btn-primary" type="submit">Salva</button></div>
@@ -5115,7 +5115,7 @@ function setRender(){
   const t = pref.tema || "", col = pref.colori || {};
   $("#setBody").innerHTML = `
     <section class="set-sez"><h3>Account</h3>
-      <div class="set-acc"><div><small>Accesso effettuato come</small><b>${esc(email || "–")}</b><small>App versione 6.38 (v6.38)</small></div><button class="btn" type="button" id="setEsci">Esci</button></div></section>
+      <div class="set-acc"><div><small>Accesso effettuato come</small><b>${esc(email || "–")}</b><small>App versione 6.39 (v6.39)</small></div><button class="btn" type="button" id="setEsci">Esci</button></div></section>
     <section class="set-sez"><h3>Notifiche su questo dispositivo</h3><div id="setPush"><p class="pv-hint">Controllo…</p></div></section>
     <section class="set-sez hidden" id="setNov"><h3>Novità Marchi da SharePoint</h3><div id="setNovB"><p class="pv-hint">Controllo…</p></div></section>
     <section class="set-sez"><h3>Dati</h3>
@@ -8307,7 +8307,18 @@ function rcBadge(){
 }
 const rcA = () => rcSet.a || RC_QUALITA;
 const rcCc = tipi => [...emSplit(rcSet.cc), ...((tipi || []).some(t => RC_LOG.includes(t)) ? emSplit(rcSet.ccLog) : [])].filter((x, i, a) => a.indexOf(x) === i).join(", ");
-const rcFirma = () => rcSet.firma ? rcSet.firma : [agente.nome, "Agente di Zona", agente.tel ? "cell: " + agente.tel : ""].filter(Boolean).join("\n");
+// v6.39: di base nessuna firma (la aggiunge Outlook); se scritta nelle impostazioni (firmaTesto) va in fondo dopo il saluto.
+// Il vecchio campo "firma" (nome, Agente di Zona, cell) non si usa più.
+const rcFirma = () => String(rcSet.firmaTesto || "").trim();
+const rcConFirma = t => rcFirma() ? t + "\n\n" + rcFirma() : t;
+// toglie quello che segue l'ultima riga di saluto ("Grazie e buona giornata,", "Cordiali saluti,"…): nome, "Agente di Zona", cellulare
+function rcSenzaFirma(t){
+  const r = String(t || "").replace(/\r/g, "").trim().split("\n");
+  for(let i = r.length - 1; i >= Math.max(0, r.length - 6); i--){
+    if(/^(grazie|cordiali saluti|distinti saluti|saluti|un saluto|buona giornata|buon lavoro)\b.{0,40}$/i.test(r[i].trim())) return r.slice(0, i + 1).join("\n").trim();
+  }
+  return r.join("\n").trim();
+}
 
 /* ----- elenco e statistiche ----- */
 function renderReclami(){
@@ -8561,7 +8572,7 @@ function rcDatiIA(){
   return { cliente: r.cliente, codice: String(r.codice || "").trim(), luogo: r.luogo, data: fmtDate(r.data),
     prodotti: r.prodotti.filter(p => p.c || p.n).map(p => ({ c: p.c, n: p.n, qta: p.qta, lotto: p.lotto, scad: fmtDate(p.scad) })),
     tipi: r.tipi.map(k => rcTipo(k)[1] + (rcTipo(k)[2] ? " (" + rcTipo(k)[2].toLowerCase() + ")" : "")), richiesta: rcRichLbl(r.richiesta), descrizione: r.descrizione,
-    saluto: ora < 13 ? "Buongiorno" : ora < 18 ? "Buon pomeriggio" : "Buonasera", firma: rcFirma(), foto: rc.foto.length };
+    saluto: ora < 13 ? "Buongiorno" : ora < 18 ? "Buon pomeriggio" : "Buonasera", foto: rc.foto.length };
 }
 // RCMOD-START (funzione pura: dati del reclamo → {oggetto, testo})
 function rcModello(d, richiesta, tipi){
@@ -8584,7 +8595,7 @@ function rcModello(d, richiesta, tipi){
   if(d.foto) righe.push("In allegato le foto inviate dal cliente.");
   righe.push("");
   if(RICH[richiesta]) righe.push(RICH[richiesta]);
-  righe.push("Attendo un gentile riscontro in merito.", "", "Grazie e buona giornata,", "", d.firma || "");
+  righe.push("Attendo un gentile riscontro in merito.", "", "Grazie e buona giornata,");
   const primo = (d.prodotti || [])[0];
   const titolo = richiesta === "nota" ? "Richiesta nota di credito" : tipi && tipi.length ? rcTipo(tipi[0])[3] : "Problema qualitativo";
   const oggetto = [titolo, primo ? (primo.n || "") + (primo.c ? " cod. " + primo.c : "") + ((d.prodotti || []).length > 1 ? " e altri" : "") : "", d.cliente + (d.codice ? " cod. " + d.codice : "")].filter(s => String(s).trim()).join(" – ");
@@ -8604,11 +8615,11 @@ async function rcGenera(){
       const res = await fetch(RC_SERVIZIO + "/email", { method: "POST", signal: ctl.signal, headers: { Authorization: "Bearer " + await auth.currentUser.getIdToken(), "Content-Type": "application/json" }, body: JSON.stringify(dati) });
       clearTimeout(timer);
       const j = await res.json().catch(() => ({}));
-      if(res.ok && j.testo){ r.email.ogg = j.oggetto || r.email.ogg; r.email.testo = j.testo; r.ia = true; ok = true; rc.iaMsg = "Scritta con l’IA: controllala e modificala se serve."; rc.iaErr = false; }
-      else rc.iaMsg = "L’IA non ha risposto" + (j.errore && res.status !== 503 ? " (" + j.errore + ")" : "") + ": ho scritto l’email con il modello pronto. Controllala.";
+      if(res.ok && j.testo){ r.email.ogg = j.oggetto || r.email.ogg; r.email.testo = rcConFirma(rcSenzaFirma(j.testo)); r.ia = true; ok = true; rc.iaMsg = "Scritta con l’IA: controllala e modificala se serve."; rc.iaErr = false; }
+      else rc.iaMsg = "L’IA non ha risposto" + (j.errore ? " (" + j.errore + ")" : " (errore " + res.status + ")") + ": ho scritto l’email con il modello pronto. Controllala.";
     }catch(err){ rc.iaMsg = "L’IA non è raggiungibile: ho scritto l’email con il modello pronto. Controllala."; }
   } else rc.iaMsg = "Senza connessione: ho scritto l’email con il modello pronto. Controllala.";
-  if(!ok){ const m = rcModello(dati, r.richiesta, r.tipi); r.email.ogg = m.oggetto; r.email.testo = m.testo; r.ia = false; rc.iaErr = true; }
+  if(!ok){ const m = rcModello(dati, r.richiesta, r.tipi); r.email.ogg = m.oggetto; r.email.testo = rcConFirma(m.testo); r.ia = false; rc.iaErr = true; }
   if(!r.email.a) r.email.a = rcA();
   rc.sporco = true; rcRender();
   $("#rcMail")?.scrollIntoView({ block: "start", behavior: "smooth" });
@@ -8694,7 +8705,7 @@ $("#rcSetBtn").addEventListener("click", () => {
 });
 $("#rcSetForm").addEventListener("submit", e => {
   e.preventDefault();
-  const v = { a: $("#rcsA").value.trim(), cc: emSplit($("#rcsCc").value).join(", "), ccLog: emSplit($("#rcsLog").value).join(", "), firma: $("#rcsFirma").value.replace(/\s+$/, "") };
+  const v = { a: $("#rcsA").value.trim(), cc: emSplit($("#rcsCc").value).join(", "), ccLog: emSplit($("#rcsLog").value).join(", "), firmaTesto: $("#rcsFirma").value.replace(/\s+$/, "") };
   const bad = [...emSplit(v.a), ...emSplit(v.cc), ...emSplit(v.ccLog)].filter(x => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));
   if(bad.length){ toast("Indirizzo non valido: " + bad[0]); return; }
   if(!v.a) v.a = RC_QUALITA;

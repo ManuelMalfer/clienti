@@ -14,7 +14,7 @@
 //
 // Percorsi:
 //   GET  /ping    controlla il login (l'app lo usa per sapere se l'IA è disponibile)
-//   POST /email   { cliente, codice, luogo, data, prodotti:[{c, n, qta, lotto, scad}], tipi:[…], richiesta, descrizione, saluto, firma }
+//   POST /email   { cliente, codice, luogo, data, prodotti:[{c, n, qta, lotto, scad}], tipi:[…], richiesta, descrizione, saluto }
 //                 → { oggetto, testo, modello }
 
 const JWKS_GOOGLE = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
@@ -84,9 +84,8 @@ STILE (copia quello delle sue email vere):
 - Gli articoli si citano con il codice: "<nome articolo> cod.<codice>". Se sono più articoli, mettili in un elenco puntato con il problema di ognuno.
 - Racconta solo i fatti che ricevi: cosa lamenta il cliente, quando, su quali articoli. Se ci sono foto scrivi "(vedi foto in allegato)". NON inventare date, quantità, lotti, nomi o dettagli che non ti sono stati dati.
 - Se c'è una richiesta (nota di credito, sostituzione, ritiro) scrivila in modo chiaro, per esempio: "Chiedo di procedere con nota di credito, avete bisogno che il prodotto rientri?" oppure "chiedo cortesemente di procedere con l'emissione di una nota di credito relativa a…". Se il cliente ha già smaltito la merce e non serve nota di credito, dillo.
-- Chiusura tipica: "Attendo gentile riscontro." oppure "Resto in attesa di un vostro gentile riscontro.", poi "Grazie e buona giornata," (o "Cordiali saluti,") e la firma.
-- Firma esattamente così, su righe separate:
-${r.firma || "(nessuna firma)"}
+- Chiusura tipica: "Attendo gentile riscontro." oppure "Resto in attesa di un vostro gentile riscontro.", poi "Grazie e buona giornata," (o "Cordiali saluti,") come ULTIMA riga.
+- NON mettere firma, nome, cognome, "Agente di Zona" né numero di telefono: la firma la aggiunge Outlook da solo.
 - Oggetto: breve, maiuscolo o normale, che dica il problema, l'articolo e il cliente. Esempi di oggetti veri: "Problema qualitativo", "Lavorazione non effettuata", "Merce arrivata parzialmente cliente Rossi cod. 1001000000", "Richiesta nota di credito – Calamari cod. 10000 – Bar Centrale di Arco", "Non conformità tiramisù monoporzione", "DESCRIZIONE ARTICOLO 10000 NON CONFORME".
 
 ESEMPIO (dati inventati):
@@ -98,7 +97,6 @@ Il cliente ha riscontrato quanto segue:
 Il cliente ha già provveduto allo smaltimento della merce.
 Attendo un gentile riscontro in merito.
 Cordiali saluti,
-Mario Rossi
 
 DATI DEL RECLAMO:
 Cliente: ${r.cliente}${r.luogo ? " (località: " + r.luogo + ")" : ""}
@@ -112,41 +110,79 @@ ${righe}
 Cosa è successo (scritto in fretta dall'agente, da riscrivere in modo corretto):
 ${r.descrizione || "(nessuna descrizione)"}
 
-Rispondi solo con JSON: {"oggetto": "...", "testo": "..."} (il testo con gli a capo \\n, firma compresa).`;
+Rispondi solo con JSON: {"oggetto": "...", "testo": "..."} (il testo con gli a capo \\n, senza firma).`;
+}
+
+// Toglie quello che c'è dopo l'ultima riga di saluto ("Grazie e buona giornata,", "Cordiali saluti,"…): la firma la mette Outlook.
+function senzaFirma(t){
+  const r = t.trim().split("\n");
+  for(let i = r.length - 1; i >= Math.max(0, r.length - 6); i--){
+    if(/^(grazie|cordiali saluti|distinti saluti|saluti|un saluto|buona giornata|buon lavoro)\b.{0,40}$/i.test(r[i].trim())) return r.slice(0, i + 1).join("\n").trim();
+  }
+  return r.join("\n").trim();
+}
+
+// Modelli Flash che Google offre davvero con questa chiave (i nomi cambiano spesso: quelli scritti sopra possono sparire).
+// Si chiede l'elenco a Google solo se i modelli scritti non rispondono, e lo si ricorda per 6 ore.
+let elencoGoogle = null, elencoQuando = 0;
+async function modelliGoogle(env){
+  if(elencoGoogle && Date.now() - elencoQuando < 6 * 3600e3) return elencoGoogle;
+  const res = await fetch(`${env.GEMINI_URL || "https://generativelanguage.googleapis.com"}/v1beta/models?pageSize=200`, { headers: { "x-goog-api-key": env.GEMINI_API_KEY } });
+  if(!res.ok) return [];
+  const j = await res.json().catch(() => ({}));
+  const ver = n => (n.match(/(\d+(?:\.\d+)?)/) || [0, 0])[1] * 1;
+  elencoGoogle = (j.models || [])
+    .filter(m => (m.supportedGenerationMethods || []).includes("generateContent"))
+    .map(m => String(m.name || "").replace(/^models\//, ""))
+    .filter(n => /^gemini-[\d.]+-flash/.test(n) && !/image|tts|audio|live|embed|thinking|exp/.test(n))
+    .sort((a, b) => ver(b) - ver(a) || /lite/.test(a) - /lite/.test(b) || /preview|\d{2}-\d{2}|\d{3}$/.test(a) - /preview|\d{2}-\d{2}|\d{3}$/.test(b));
+  elencoQuando = Date.now();
+  return elencoGoogle;
 }
 
 async function gemini(env, testo){
   const modelli = String(env.GEMINI_MODELLI || MODELLI).split(",").map(s => s.trim()).filter(Boolean);
   const inizio = Date.now();
-  let ultimo = "";
-  for(const m of modelli){
+  const motivi = []; let chiesto = false;
+  // I modelli recenti "pensano" prima di rispondere e il ragionamento conta nel limite di parole: con un limite basso
+  // la risposta arrivava tagliata (JSON non leggibile). Ora il limite è alto; se un modello rifiuta le opzioni (400) si riprova senza.
+  const corpo = semplice => JSON.stringify({
+    contents: [{ role: "user", parts: [{ text: testo }] }],
+    generationConfig: semplice ? { temperature: 0.4, maxOutputTokens: 8192 } : { temperature: 0.4, maxOutputTokens: 8192, responseMimeType: "application/json",
+      responseSchema: { type: "OBJECT", properties: { oggetto: { type: "STRING" }, testo: { type: "STRING" } }, required: ["oggetto", "testo"] } }
+  });
+  for(let i = 0; i < modelli.length; i++){
+    const m = modelli[i];
     if(Date.now() - inizio > 22000) break;
+    // finiti i modelli scritti senza risposta: si aggiungono (una volta) i Flash che Google elenca, al massimo 3
+    if(i === modelli.length - 1 && !chiesto){
+      chiesto = true;
+      try{ (await modelliGoogle(env)).filter(x => !modelli.includes(x)).slice(0, 3).forEach(x => modelli.push(x)); }catch(e){}
+    }
+    const chiama = semplice => fetch(`${env.GEMINI_URL || "https://generativelanguage.googleapis.com"}/v1beta/models/${m}:generateContent`, {
+      method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY }, body: corpo(semplice) });
     let res;
     try{
-      res = await fetch(`${env.GEMINI_URL || "https://generativelanguage.googleapis.com"}/v1beta/models/${m}:generateContent`, {
-        method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
-        body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: testo }] }],
-          generationConfig: { temperature: 0.4, maxOutputTokens: 1500, responseMimeType: "application/json",
-            responseSchema: { type: "OBJECT", properties: { oggetto: { type: "STRING" }, testo: { type: "STRING" } }, required: ["oggetto", "testo"] } }
-        })
-      });
-    }catch(e){ ultimo = "rete"; continue; }
+      res = await chiama(false);
+      if(res.status === 400) res = await chiama(true);
+    }catch(e){ motivi.push(m + " rete"); continue; }
     if(!res.ok){
-      ultimo = m + " " + res.status;
+      motivi.push(m + " " + res.status);
       if(res.status === 401 || res.status === 403) throw new Errore(502, "la chiave di Gemini non è valida");
       continue;   // 404 modello sparito, 429 limite, 5xx sovraccarico: si prova il modello dopo
     }
     try{
       const j = await res.json();
-      const t = (((j.candidates || [])[0] || {}).content || {}).parts?.map(p => p.text || "").join("") || "";
-      const o = JSON.parse(t.replace(/^```(?:json)?\s*|\s*```$/g, ""));
-      const oggetto = pulisci(o.oggetto, 200), corpo = String(o.testo || "").replace(/\r/g, "").trim().slice(0, 6000);
-      if(oggetto && corpo) return { oggetto, testo: corpo, modello: m };
-      ultimo = m + " risposta vuota";
-    }catch(e){ ultimo = m + " risposta non leggibile"; }
+      const c0 = (j.candidates || [])[0] || {};
+      const t = (c0.content || {}).parts?.filter(p => !p.thought).map(p => p.text || "").join("") || "";
+      const js = t.replace(/^```(?:json)?\s*|\s*```$/g, "").trim();
+      const o = JSON.parse(js.slice(js.indexOf("{"), js.lastIndexOf("}") + 1));
+      const oggetto = pulisci(o.oggetto, 200), testoEmail = senzaFirma(String(o.testo || "").replace(/\r/g, "")).slice(0, 6000);
+      if(oggetto && testoEmail) return { oggetto, testo: testoEmail, modello: m };
+      motivi.push(m + " risposta vuota" + (c0.finishReason ? " " + c0.finishReason : ""));
+    }catch(e){ motivi.push(m + " risposta non leggibile"); }
   }
-  throw new Errore(503, "Gemini non risponde (" + ultimo + ")");
+  throw new Errore(503, "Gemini non risponde (" + (motivi.join(", ") || "tempo scaduto") + ")");
 }
 
 export default {
