@@ -1506,9 +1506,22 @@ export class InTime {
     if(!html.includes(IT_T)) throw new Errore(502, "La pagina Track & Trace di LAC è cambiata: avvisa Claude");
     const titoli = titoliInTime(html), vs = (/name="javax\.faces\.ViewState"[^>]*value="([^"]+)"/.exec(html) || [])[1] || "";
     const righe = righeInTime(html, titoli);
+    // tabella vuota alla prima apertura: InTime può caricare le righe dopo (tabella "lazy"): si chiede la prima pagina come fa il browser
+    let x0 = "";
+    if(!righe.length && vs){
+      try {
+        x0 = await this.ajax(vs, { "javax.faces.source": IT_T, "javax.faces.partial.execute": IT_T, "javax.faces.partial.render": IT_T, [IT_T]: IT_T,
+          [IT_T + "_pagination"]: "true", [IT_T + "_first"]: "0", [IT_T + "_rows"]: "20", [IT_T + "_skipChildren"]: "true", [IT_T + "_encodeFeature"]: "true" });
+        righe.push(...righeInTime(x0, titoli));
+      } catch(e){}
+    }
     // se non c'è nessuna consegna: dettagli tecnici (niente dati dei clienti) da mostrare a Claude
-    this.diag = righe.length ? "" : [this.diag, "titoli " + titoli.filter(Boolean).join("/"), "tr " + (html.match(/data-ri="/g) || []).length,
+    this.diag = righe.length ? "" : [this.diag, "titoli " + titoli.map(t => t || "-").join("/"), "tr " + (html.match(/data-ri="/g) || []).length,
       "vuota " + (/ui-datatable-empty-message/.test(html) ? "sì" : "no"), "rowCount " + ((/rowCount:(\d+)/.exec(html) || [])[1] || "?"),
+      "lazy " + (/lazy:true/.test(html) ? "sì" : "no"),
+      "date " + ([...new Set((html.match(/value="\d{2}\/\d{2}\/\d{4}[^"]*"/g) || []))].join(",") || "nessuna"),
+      "form " + [...html.matchAll(/<form[^>]*id="([^"]+)"/g)].map(m => m[1]).join(","),
+      "ajax " + (x0 ? x0.length + " car., tr " + (x0.match(/data-ri="/g) || []).length : "no"),
       "pagina " + ((/<title>([^<]*)/.exec(html) || [])[1] || "?").trim(), html.length + " car."].join("; ");
     const pg = /paginator:\{[^}]*rows:(\d+),rowCount:(\d+)/.exec(html), passo = pg ? +pg[1] : 20, tot = pg ? +pg[2] : righe.length;
     for(let primo = passo; primo < Math.min(tot, 400) && vs; primo += passo){
