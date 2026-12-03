@@ -965,6 +965,7 @@ body.pv-open .tema-btn{display:none}
 .nv-txt .nv-gia-tag{color:var(--accent);font-weight:600}
 .nv-az .nv-ok{color:var(--st-cliente);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--st-cliente) 55%,transparent);font-weight:700}
 .nov-url{display:flex;gap:8px;margin:6px 0 4px}
+.ba-m{font-size:14px;margin:12px 0 4px;color:var(--muted,#666)}.ba-el{list-style:none;margin:0;padding:0}.ba-r{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line,#ddd);flex-wrap:wrap}.ba-r b{display:block}.ba-r small{color:var(--muted,#666);overflow-wrap:anywhere}.ba-r>div:first-child{min-width:0;flex:1 1 220px}.ba-az{display:flex;gap:6px}
 .bf-el{list-style:none;margin:8px 0;padding:0}.bf-el li{padding:6px 0;border-bottom:1px solid var(--line,#ddd)}.bf-el b{display:block;font-weight:600;overflow-wrap:anywhere}.bf-el small{color:var(--muted,#666)}
 .nov-url .input{flex:1;min-width:0;font-size:12.5px}
 .cn-testa{margin-top:22px}
@@ -2343,8 +2344,8 @@ if(!configured){
   showLogin();
 } else {
   onAuthStateChanged(auth, user => {
-    if(user){ uid = user.uid; showApp(); prefCarica(); subscribe(); subscribeRosario(); subscribeRosCfg(); subscribeRosProm(); pvStart(); rcStart(); gLoad(); subscribeGcal(); subscribeNovita(); subscribeBudgetFile(); nvDaLink(); }
-    else { pvStop(); rcStop(); unsubscribeGcal(); unsubscribeNovita(); unsubscribeBudgetFile(); if(unsub){ unsub(); unsub = null; } if(unsubRos){ unsubRos(); unsubRos = null; } if(unsubCfg){ unsubCfg(); unsubCfg = null; } if(unsubProm){ unsubProm(); unsubProm = null; } promemoria = []; rosario = []; rosCfg = {}; rosTg = {}; rosStato = {}; uid = null; clienti = []; ui.q = ui.stato = ui.luogo = ui.tipo = ""; showLogin(); }
+    if(user){ uid = user.uid; showApp(); prefCarica(); subscribe(); subscribeRosario(); subscribeRosCfg(); subscribeRosProm(); pvStart(); rcStart(); gLoad(); subscribeGcal(); subscribeNovita(); subscribeBudgetFile(); subscribeBudgetArchivio(); nvDaLink(); }
+    else { pvStop(); rcStop(); unsubscribeGcal(); unsubscribeNovita(); unsubscribeBudgetFile(); unsubscribeBudgetArchivio(); if(unsub){ unsub(); unsub = null; } if(unsubRos){ unsubRos(); unsubRos = null; } if(unsubCfg){ unsubCfg(); unsubCfg = null; } if(unsubProm){ unsubProm(); unsubProm = null; } promemoria = []; rosario = []; rosCfg = {}; rosTg = {}; rosStato = {}; uid = null; clienti = []; ui.q = ui.stato = ui.luogo = ui.tipo = ""; showLogin(); }
   });
 }
 $("#loginForm").addEventListener("submit", async e => {
@@ -3617,7 +3618,7 @@ function bdgGrafico(d){
 
 /* ---------- Budget: schede (Andamento, Target, Pressione, Provvigioni) ---------- */
 let bdgTab = "and";
-const BDG_TABS = [["and", "Andamento"], ["tgt", "Target"], ["prs", "Pressione"], ["prv", "Provvigioni"]];
+const BDG_TABS = [["and", "Andamento"], ["tgt", "Target"], ["prs", "Pressione"], ["prv", "Provvigioni"], ["arc", "Archivio"]];
 const bdgVuoto = t => `<div class="bdg-vuoto">${t}</div>`;
 const bdgPct = (n, d = 2) => n == null || isNaN(n) ? "–" : n.toFixed(d).replace(".", ",") + "%";
 const bdgFmtP = p => p == null ? "" : (p >= 0 ? "+" : "−") + Math.abs(p).toFixed(1).replace(".", ",") + "%";
@@ -3628,7 +3629,7 @@ const bdgVoce = (c, inner, x) => c ? `<button type="button" class="tg-cli" data-
 
 function renderBudget(){
   if(ui.view !== "budget") return;
-  const v = bdgTab === "tgt" ? bdgVistaTarget() : bdgTab === "prs" ? prsVista() : bdgTab === "prv" ? prvVista() : bdgVistaAndamento();
+  const v = bdgTab === "arc" ? baVista() : bdgTab === "tgt" ? bdgVistaTarget() : bdgTab === "prs" ? prsVista() : bdgTab === "prv" ? prvVista() : bdgVistaAndamento();
   $("#bdgLbl").textContent = v.lbl || "";
   $("#bdgBody").innerHTML = (bdgErr ? `<p class="bdg-msg">${esc(bdgErr).replace(/\n/g, "<br>")}</p>` : "")
     + `<div class="ct-chips bdg-tabs" role="tablist">${BDG_TABS.map(([k, l]) => `<button type="button" aria-pressed="${bdgTab === k}" data-btab="${k}">${l}</button>`).join("")}</div>` + v.html;
@@ -3640,7 +3641,9 @@ $("#bdgBody").addEventListener("click", e => {
   if(p){ prsMese = p.dataset.pmese; renderBudget(); return; }
   if(e.target.closest("[data-vtutti]")){ prvTutti = !prvTutti; renderBudget(); return; }
   const m = e.target.closest("[data-vmese]");
-  if(m){ prvMese = +m.dataset.vmese; renderBudget(); }
+  if(m){ prvMese = +m.dataset.vmese; renderBudget(); return; }
+  const a = e.target.closest("[data-baz]");
+  if(a) baAzione(a.dataset.baz, a.dataset.id);
 });
 
 function bdgVistaAndamento(){
@@ -3910,6 +3913,7 @@ async function bdgCaricaFile(f){
     const d = prvAnalizza(XLSX.read(await f.arrayBuffer()));
     await setDoc(prvRef(), { ...d, caricato: nowISO() });
     prv = d; prvStato = "ok"; prvUid = uid; bdgTab = "prv";
+    { const m = d.tot && d.tot.f ? d.tot.f.reduce((u, v, i) => v != null && v !== 0 ? i + 1 : u, 0) : 0; bdgUltimo = { tipo: "prv", anno: d.anno, mese: m || null, periodo: m ? "fino a " + BDG_MESI[m - 1].toLowerCase() + " " + d.anno : String(d.anno) }; }
     return "Provvigioni " + d.anno + " aggiornate";
   }
   const righe = await bdgRighe(await f.arrayBuffer());
@@ -3918,18 +3922,21 @@ async function bdgCaricaFile(f){
     const d = bdgAnalizza(righe);
     await setDoc(bdgRef(), { ...d, caricato: nowISO() });
     bdg = d; bdgStato = "ok"; bdgUid = uid; bdgTab = "and";
+    { const m = d.ac.reduce((u, v, i) => v != null ? i + 1 : u, 0); bdgUltimo = { tipo: "and", anno: d.anno, mese: m || null, periodo: m ? "fino a " + BDG_MESI[m - 1].toLowerCase() + " " + d.anno : String(d.anno) }; }
     return "Budget aggiornato";
   }
   if(/Target\s+\d\s*°?\s*semestre/i.test(testo)){
     const d = tgtAnalizza(righe);
     await setDoc(tgtRef(), { r: { [d.key]: { ...d, caricato: nowISO() } } }, { merge: true });
     tgt[d.key] = d; tgtStato = "ok"; tgtUid = uid; bdgTab = "tgt";
+    bdgUltimo = { tipo: "tgt", anno: d.anno, mese: null, periodo: d.sem + "° semestre " + d.anno };
     return "Target " + d.sem + "° semestre " + d.anno + " aggiornato";
   }
   if(/% Pressione|Sales Report Analysis/i.test(testo)){
     const d = prsAnalizza(righe);
     await setDoc(prsRef(), { r: { [d.key]: { ...d, caricato: nowISO() } } }, { merge: true });
     prs[d.key] = d; prsStato = "ok"; prsUid = uid; prsMese = d.key; bdgTab = "prs";
+    bdgUltimo = { tipo: "prs", anno: d.anno, mese: d.mese, periodo: BDG_MESI[d.mese - 1] + " " + d.anno };
     return "Pressione " + BDG_MESI[d.mese - 1].toLowerCase() + " " + d.anno + " aggiornata";
   }
   throw new Error("Non riconosco questo file (servono la scheda performance, i report target, l'analisi pressione o le provvigioni di Marchi).");
@@ -3940,12 +3947,87 @@ $("#bdgFile").addEventListener("change", async e => {
   bdgErr = ""; toast(files.length > 1 ? "Leggo " + files.length + " file…" : "Leggo il file…");
   const ok = [], ko = [];
   for(const f of files){
-    try{ ok.push(await bdgCaricaFile(f)); }catch(err){ ko.push(f.name + ": " + (err && err.message ? err.message : "non riesco a leggerlo")); }
+    try{ ok.push(await bdgCaricaEArchivia(f, "a mano")); }catch(err){ ko.push(f.name + ": " + (err && err.message ? err.message : "non riesco a leggerlo")); }
   }
   if(ko.length) bdgErr = ko.join("\n");
   toast(ok.length ? (ok.length === 1 ? ok[0] : ok.length + " file caricati") : "Nessun file caricato");
   renderBudget();
 });
+
+/* ---------- Archivio dei file del Budget (v6.45) ----------
+   Ogni file caricato (a mano o da SharePoint) si conserva com'era: utenti/{uid}/budget_archivio/<impronta> = { nome, tipo (and/tgt/prs/prv),
+   anno, mese (ultimo mese con dati, null per i target), periodo, caricato, fonte, esito, parti, byte } e i byte in utenti/{uid}/budget_archivio_dati/<impronta>_0, _1…
+   (raccolta a parte: l'elenco resta leggero e i file si scaricano solo quando servono). Lo stesso file non si salva due volte.
+   "Torna a questa versione" lo ricarica nel Budget come "Carica scheda". Serve anche per confrontare gli anni in futuro. */
+let bdgUltimo = null, baElenco = null, unsubBa = null;
+const BA_TIPI = { and: "Scheda performance", tgt: "Report target", prs: "Analisi pressione", prv: "Provvigioni" };
+const baRif = id => doc(db, "utenti", uid, "budget_archivio", id);
+const baPezzo = (id, k) => doc(db, "utenti", uid, "budget_archivio_dati", id + "_" + k);
+function subscribeBudgetArchivio(){
+  if(unsubBa) unsubBa();
+  unsubBa = onSnapshot(collection(db, "utenti", uid, "budget_archivio"), s => { baElenco = s.docs.map(d => ({ id: d.id, ...d.data() })); if(ui.view === "budget" && bdgTab === "arc") renderBudget(); }, () => { baElenco = baElenco || []; });
+}
+function unsubscribeBudgetArchivio(){ if(unsubBa){ unsubBa(); unsubBa = null; } baElenco = null; }
+function baB64(u8){ let s = ""; for(let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
+async function bdgCaricaEArchivia(f, fonte){
+  bdgUltimo = null;
+  const esito = await bdgCaricaFile(f);
+  try { await baSalva(f, esito, fonte); }
+  catch(err){ toast("Caricato, ma non sono riuscito a salvarlo nell'archivio", 6000); }
+  return esito;
+}
+async function baSalva(f, esito, fonte){
+  if(!bdgUltimo) return;
+  const u8 = new Uint8Array(await f.arrayBuffer());
+  const h = new Uint8Array(await crypto.subtle.digest("SHA-256", u8));
+  const id = "a" + [...h.slice(0, 12)].map(x => x.toString(16).padStart(2, "0")).join("");
+  const c = await getDoc(baRif(id));
+  if(c.exists()) return;                                   // stesso file già in archivio
+  const b = baB64(u8), parti = Math.max(1, Math.ceil(b.length / 900000));
+  for(let k = 0; k < parti; k++) await setDoc(baPezzo(id, k), { b64: b.slice(k * 900000, (k + 1) * 900000) });
+  await setDoc(baRif(id), { nome: f.name || "file", ...bdgUltimo, caricato: nowISO(), fonte: fonte || "", esito: String(esito || ""), parti, byte: u8.length });
+}
+async function baFile(x){
+  const pz = [];
+  for(let k = 0; k < (x.parti || 0); k++){ const s = await getDoc(baPezzo(x.id, k)); if(!s.exists()) throw new Error("file dell'archivio incompleto"); pz.push(s.data().b64 || ""); }
+  const bin = atob(pz.join("")), u8 = new Uint8Array(bin.length);
+  for(let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  const pdf = /\.pdf$/i.test(x.nome);
+  return new File([u8], x.nome, { type: pdf ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+}
+function baVista(){
+  if(!baElenco) return { lbl: "", html: bdgVuoto("Carico l'archivio…") };
+  if(!baElenco.length) return { lbl: "", html: bdgVuoto("L'archivio è vuoto. Da adesso ogni file caricato nel Budget (con <b>Carica scheda</b> o da SharePoint) si conserva qui, mese per mese. Per metterci i file vecchi caricali con <b>Carica scheda</b>, dal più vecchio al più recente.") };
+  const anni = [...new Set(baElenco.map(x => x.anno || 0))].sort((a, b) => b - a);
+  const gg = s => s ? s.slice(8, 10) + "/" + s.slice(5, 7) + "/" + s.slice(0, 4) : "";
+  const riga = x => `<li class="ba-r"><div><b>${esc(BA_TIPI[x.tipo] || "File")} · ${esc(x.periodo || "")}</b><small>${esc(x.nome || "")} · caricato il ${gg(x.caricato)}${x.fonte ? " (" + esc(x.fonte) + ")" : ""}</small></div>
+    <div class="ba-az"><button class="btn" type="button" data-baz="apri" data-id="${x.id}">${/\.pdf$/i.test(x.nome) ? "Apri" : "Scarica"}</button><button class="btn" type="button" data-baz="usa" data-id="${x.id}">Torna a questa</button><button class="btn" type="button" data-baz="elimina" data-id="${x.id}" aria-label="Elimina dall'archivio">✕</button></div></li>`;
+  const html = anni.map(a => {
+    const del = baElenco.filter(x => (x.anno || 0) === a);
+    const mesi = [...new Set(del.map(x => x.mese || 0))].sort((p, q) => q - p);
+    return `<section class="bdg-card"><h2>${a || "Senza anno"}</h2>${mesi.map(m => `<h3 class="ba-m">${m ? BDG_MESI[m - 1] : "Semestre"}</h3><ul class="ba-el">${del.filter(x => (x.mese || 0) === m).sort((p, q) => String(q.caricato).localeCompare(String(p.caricato))).map(riga).join("")}</ul>`).join("")}</section>`;
+  }).join("");
+  return { lbl: baElenco.length + " file in archivio", html: `<p class="pv-hint">Ogni file caricato resta qui com'era. <b>Torna a questa</b> rimette nel Budget i dati di quel file (poi, per tornare ai dati più nuovi, usa “Torna a questa” sul file più recente).</p>` + html };
+}
+async function baAzione(az, id){
+  const x = (baElenco || []).find(y => y.id === id); if(!x) return;
+  try {
+    if(az === "apri"){
+      if(/\.pdf$/i.test(x.nome)) return lpOpen({ file: x.nome, titolo: BA_TIPI[x.tipo] || x.nome, fornitore: x.periodo || "", carica: () => baFile(x) });
+      toast("Preparo il file…"); const f = await baFile(x), a = document.createElement("a");
+      a.href = URL.createObjectURL(f); a.download = x.nome; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); return;
+    }
+    if(az === "usa"){
+      if(!confirm("Rimettere nel Budget i dati di «" + x.nome + "» (" + (x.periodo || "") + ")? Sostituiscono quelli attuali dello stesso tipo e periodo.")) return;
+      toast("Carico il file…"); const esito = await bdgCaricaFile(await baFile(x)); bdgErr = ""; toast("Ripristinato: " + esito, 6000); renderBudget(); return;
+    }
+    if(az === "elimina"){
+      if(!await confermaElimina("questo file dall'archivio", (x.nome || "") + " · " + (x.periodo || ""))) return;
+      for(let k = 0; k < (x.parti || 0); k++) await deleteDoc(baPezzo(x.id, k));
+      await deleteDoc(baRif(x.id)); toast("Eliminato dall'archivio");
+    }
+  } catch(err){ toast("Non riesco: " + (err && err.message ? err.message : "errore"), 8000); }
+}
 
 /* ---------- Target di categoria (report Marchi per semestre) ---------- */
 // Si carica dal pulsante "Carica scheda" di Budget (l'app riconosce da sola il tipo di PDF). Il report dà, per ogni categoria, il target del
@@ -5140,7 +5222,7 @@ function bfImporta(f){
       for(let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
       if(f.tipo !== "pdf") for(let t = 0; !window.XLSX && t < 40; t++) await new Promise(r => setTimeout(r, 250));
       const file = new File([u8], f.nome || "file", { type: f.tipo === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-      esito = await bdgCaricaFile(file); stato = "importato";
+      esito = await bdgCaricaEArchivia(file, "SharePoint"); stato = "importato";
       toast("Arrivato da SharePoint: " + esito, 6000);
       if(ui.view === "budget") renderBudget();
     } catch(err){
@@ -5195,7 +5277,7 @@ function setRender(){
   const t = pref.tema || "", col = pref.colori || {};
   $("#setBody").innerHTML = `
     <section class="set-sez"><h3>Account</h3>
-      <div class="set-acc"><div><small>Accesso effettuato come</small><b>${esc(email || "–")}</b><small>App versione 6.44 (v6.44)</small></div><button class="btn" type="button" id="setEsci">Esci</button></div></section>
+      <div class="set-acc"><div><small>Accesso effettuato come</small><b>${esc(email || "–")}</b><small>App versione 6.45 (v6.45)</small></div><button class="btn" type="button" id="setEsci">Esci</button></div></section>
     <section class="set-sez"><h3>Notifiche su questo dispositivo</h3><div id="setPush"><p class="pv-hint">Controllo…</p></div></section>
     <section class="set-sez" id="setBf"><h3>File del Budget da SharePoint</h3><div id="setBfB"><p class="pv-hint">Controllo…</p></div></section>
     <section class="set-sez hidden" id="setNov"><h3>Novità Marchi da SharePoint</h3><div id="setNovB"><p class="pv-hint">Controllo…</p></div></section>
