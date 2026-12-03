@@ -1456,12 +1456,17 @@ export function titoliInTime(html){
   const th = /<thead[\s\S]*?<\/thead>/.exec(String(html));
   return th ? [...th[0].matchAll(/<th(?:\s[^>]*)?>([\s\S]*?)<\/th>/g)].map(x => itTesto((/ui-column-title">([\s\S]*?)<\/span>/.exec(x[1]) || [, x[1]])[1])) : [];
 }
+// ViewState di JSF, con gli attributi in qualsiasi ordine
+const itVs = h => { const m = /<input[^>]*(?:javax|jakarta)\.faces\.ViewState[^>]*>/.exec(String(h)); return m ? ((/value="([^"]+)"/.exec(m[0]) || [])[1] || "") : ""; };
+// nome dei campi JSF: "javax.faces.…" (versioni vecchie) o "jakarta.faces.…" (Jakarta Faces 4, InTime da dicembre 2026)
+const itPx = h => /jakarta\.faces\./.test(String(h)) && !/javax\.faces\./.test(String(h)) ? "jakarta" : "javax";
+const itCampi = (px, o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k.replace(/^javax\.faces\./, px + ".faces."), v]));
 const itConsegnato = s => /consegnat/i.test(s) && !/non\s+consegnat|parzial/i.test(s);
 
 export class InTime {
   constructor(env, user, pass, cookie){ this.b = IT_URL(env); this.user = user; this.pass = pass; this.cookie = cookie || ""; }
   async req(percorso, opz = {}){
-    const r = await fetch(this.b + percorso, { ...opz, redirect: "manual", headers: { "user-agent": "Mozilla/5.0 (app Clienti; consegne)", "accept-language": "it",
+    const r = await fetch(this.b + percorso, { ...opz, redirect: "manual", headers: { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", "accept-language": "it",
       ...(opz.headers || {}), ...(this.cookie ? { cookie: this.cookie } : {}) } });
     const sc = r.headers.get("set-cookie") || "", m = /JSESSIONID=([^;,\s]+)/.exec(sc);
     if(m) this.cookie = "JSESSIONID=" + m[1];
@@ -1483,12 +1488,13 @@ export class InTime {
     if(r.status === 302 || r.status === 303){ await r.arrayBuffer(); throw new Errore(401, "Accesso a LAC non riuscito"); }
     if(!r.ok) throw new Errore(502, "InTime non risponde (" + r.status + ")");
     const home = await r.text();
-    const vs = (/name="javax\.faces\.ViewState"[^>]*value="([^"]+)"/.exec(home) || [])[1];
+    const vs = itVs(home);
+    this.px = itPx(home);
     const voce = (/<a id="(mnuForm:[^"]+)"[^>]*>(?:(?!<\/a>)[\s\S])*?Track/.exec(home) || [])[1];
     this.diag = "menu " + (voce ? "sì" : "no") + (/privacy/i.test(home) ? ", privacy" : "");
     if(vs && voce){
       const x = await this.req("/home", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded; charset=UTF-8", "faces-request": "partial/ajax", "x-requested-with": "XMLHttpRequest" },
-        body: new URLSearchParams({ "javax.faces.partial.ajax": "true", "javax.faces.source": voce, "javax.faces.partial.execute": "@all", [voce]: voce, mnuForm: "mnuForm", "javax.faces.ViewState": vs }).toString() });
+        body: new URLSearchParams(itCampi(this.px, { "javax.faces.partial.ajax": "true", "javax.faces.source": voce, "javax.faces.partial.execute": "@all", [voce]: voce, mnuForm: "mnuForm", "javax.faces.ViewState": vs })).toString() });
       await x.arrayBuffer();
     }
     r = await this.req("/trackAndTrace");
@@ -1498,13 +1504,13 @@ export class InTime {
   }
   ajax(vs, campi){
     return this.req("/trackAndTrace", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded; charset=UTF-8", "faces-request": "partial/ajax", "x-requested-with": "XMLHttpRequest" },
-      body: new URLSearchParams({ "javax.faces.partial.ajax": "true", ...campi, "trackAndTrace-form": "trackAndTrace-form", "javax.faces.ViewState": vs }).toString() }).then(r => r.text());
+      body: new URLSearchParams(itCampi(this.px || "javax", { "javax.faces.partial.ajax": "true", ...campi, "trackAndTrace-form": "trackAndTrace-form", "javax.faces.ViewState": vs })).toString() }).then(r => r.text());
   }
   // tutte le consegne (20 per pagina) e, per quelle non ancora consegnate, la posizione del camion (al massimo 12)
   async consegne(){
     const html = await this.pagina();
     if(!html.includes(IT_T)) throw new Errore(502, "La pagina Track & Trace di LAC è cambiata: avvisa Claude");
-    const titoli = titoliInTime(html), vs = (/name="javax\.faces\.ViewState"[^>]*value="([^"]+)"/.exec(html) || [])[1] || "";
+    const titoli = titoliInTime(html), vs = itVs(html);
     const righe = righeInTime(html, titoli);
     // tabella vuota alla prima apertura: InTime può caricare le righe dopo (tabella "lazy"): si chiede la prima pagina come fa il browser
     let x0 = "";
@@ -1513,7 +1519,12 @@ export class InTime {
         x0 = await this.ajax(vs, { "javax.faces.source": IT_T, "javax.faces.partial.execute": IT_T, "javax.faces.partial.render": IT_T, [IT_T]: IT_T,
           [IT_T + "_pagination"]: "true", [IT_T + "_first"]: "0", [IT_T + "_rows"]: "20", [IT_T + "_skipChildren"]: "true", [IT_T + "_encodeFeature"]: "true" });
         righe.push(...righeInTime(x0, titoli));
-      } catch(e){}
+        if(!righe.length){       // come quando si scrive in un filtro della tabella: InTime rilegge le consegne
+          const x1 = await this.ajax(vs, { "javax.faces.source": IT_T, "javax.faces.partial.execute": IT_T, "javax.faces.partial.render": IT_T,
+            "javax.faces.behavior.event": "filter", "javax.faces.partial.event": "filter", [IT_T + "_filtering"]: "true", [IT_T + "_encodeFeature"]: "true" });
+          righe.push(...righeInTime(x1, titoli)); x0 += " | filtro " + x1.length + " car., tr " + (x1.match(/data-ri="/g) || []).length;
+        }
+      } catch(e){ x0 = x0 || "errore " + e.message; }
     }
     // se non c'è nessuna consegna: dettagli tecnici (niente dati dei clienti) da mostrare a Claude
     this.diag = righe.length ? "" : [this.diag, "titoli " + titoli.map(t => t || "-").join("/"), "tr " + (html.match(/data-ri="/g) || []).length,
@@ -1521,7 +1532,7 @@ export class InTime {
       "lazy " + (/lazy:true/.test(html) ? "sì" : "no"),
       "date " + ([...new Set((html.match(/value="\d{2}\/\d{2}\/\d{4}[^"]*"/g) || []))].join(",") || "nessuna"),
       "form " + [...html.matchAll(/<form[^>]*id="([^"]+)"/g)].map(m => m[1]).join(","),
-      "ajax " + (x0 ? x0.length + " car., tr " + (x0.match(/data-ri="/g) || []).length : "no"),
+      "vs " + (vs ? "sì" : "no") + " " + (this.px || "?") + (/ViewState/.test(html) ? "" : " (nessun ViewState)"), "th " + titoli.length, "ajax " + (x0 ? x0.length + " car., tr " + (x0.match(/data-ri="/g) || []).length : "no"),
       "pagina " + ((/<title>([^<]*)/.exec(html) || [])[1] || "?").trim(), html.length + " car."].join("; ");
     const pg = /paginator:\{[^}]*rows:(\d+),rowCount:(\d+)/.exec(html), passo = pg ? +pg[1] : 20, tot = pg ? +pg[2] : righe.length;
     for(let primo = passo; primo < Math.min(tot, 400) && vs; primo += passo){

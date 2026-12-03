@@ -630,6 +630,9 @@ richiesto, Stato, tasti Allegati e Posizione = posizione del camion). Non c'è u
   sessione riusata/scaduta, pagina cambiata, cron giorno/notte, password cambiata su LAC = fermo senza altri tentativi, due account, scollega); la lettura della
   tabella provata anche sulla pagina vera con l'accesso di Manuel (4 consegne del 27/11/2026). App con finto Firebase (non collegato, collega con password
   sbagliata/giusta, righe, mappa, collegamento a mano, 375 px chiaro e scuro).
+- **Correzione 03/12/2026**: InTime è passato a Jakarta Faces 4 (campi `jakarta.faces.…` invece di `javax.faces.…`): senza ViewState il clic sul menu
+  non partiva e la tabella arrivava vuota. Ora `itVs`/`itPx`/`itCampi` usano il nome giusto, user-agent di Chrome, e se la tabella è vuota si
+  chiede la prima pagina e poi un "filtro" AJAX; `diag` ha anche vs, th, lazy, date, form, ajax.
 - Stati di InTime (confermati da Manuel il 27/11/2026): **"In consegna"** (pillola col colore principale, posizione del camion) e **"Consegnato"** (verde).
   `cnStato` riconosce anche eventuali "non consegnato/fallita/rifiutata" (rosso), mai visti finora.
 
