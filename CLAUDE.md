@@ -301,6 +301,8 @@ condivisione e "Apri originale". Il tasto Indietro del telefono chiude il lettor
 - **v5.8** = v5.7 + **Invia per email** nell'editor del preventivo: crea il PDF e apre la finestra `#dlgPvMail` dove si controllano e modificano destinatari (le email della scheda cliente collegata, `emSplit`), oggetto ("Offerta <cliente> del <data>") e testo (`pvMailTesto`, con validità e firma da "I tuoi dati"); "Vedi" apre il PDF. L'email parte dall'**app di posta di Manuel (Outlook)**, non da un servizio: sul PC "Apri in Outlook" scarica il PDF e apre `mailto:` già compilato (il PDF va trascinato nell'email), "Outlook sul web" apre `outlook.office.com/mail/deeplink/compose`; su iPhone/iPad (se `navigator.canShare` con file) "Invia con il PDF" apre il menu Condividi con PDF e testo già dentro e copia i destinatari negli appunti, "Senza allegato" usa `mailto:`. `pvMakePdf` ora usa `pvCreaPdf()` (crea il file senza mostrare nulla). Tag Git `v5.8`; la scritta in Riepilogo dice 5.8.
 - **v5.9** = v5.8 + **Appuntamenti nel Giro**: sotto "Ordini da raccogliere" la sezione "Appuntamenti" (`giroRichiamiHTML`) mostra i richiami (`ricontattare`) del giorno scelto di clienti con **qualsiasi stato**, ordinati per ora; nel giorno corrente della barra (`giroData(todayIdx)`, la domenica è lunedì) anche quelli scaduti (data in rosso). Nessun filtro: Manuel li vuole sempre tutti (una prima versione con pillole per stato è stata tolta su sua richiesta). Tag Git `v5.9`; la scritta in Riepilogo dice 5.9.
 - **v6.0** = v5.9 + nuovo stato **Cliente perso** (`CLIENTE PERSO`, viola) in `STATI` dopo Cliente: compare nelle pillole dei Clienti, nella scheda, nel modulo, nel Riepilogo e in Mappa (gruppo "Clienti persi", visibile di base, `ui.mapOn.persi`). Nel servizio Rosario (`Rosario/src/gemini.ts`, descrizione del campo `stato`) l'elenco degli stati va tenuto uguale. Tag Git `v6.0`; la scritta in Riepilogo dice 6.0.
+- **v6.44** = v6.43 + **file del Budget da SharePoint** (sezione omonima): flusso Power Automate per account, notifica, import automatico nel Budget;
+  `sw.js` porta al Budget toccando la notifica. Prove: 16 casi del Worker, 8 dell'app (in Node, file veri). **Worker `calendario` aggiornato su Cloudflare.** Tag Git `v6.44`.
 - **v6.43** = v6.42 con i giorni della barra del Giro in **maiuscolo** (LUN, MAR…). Tag Git `v6.43`.
 - **v6.42** = v6.41 + nella barra dei giorni del **Giro** sotto "Lun", "Mar"… c'è la **data** del giorno ("03/12", `giroData(i)`, riga piccola `.dt`).
   Solo `index.html`. Tag Git `v6.42`.
@@ -606,6 +608,28 @@ Marchi comunica i nuovi prodotti nella lista SharePoint **"Nuovi inserimenti"** 
   L'app unisce gli articoli approvati al catalogo (`artUnisci`, id negativo, `x.ex` = ID SharePoint, `x.sch` = scheda): stessa scheda degli altri (foto da
   `novita_foto` con `data-nvfoto`, "Scheda tecnica" dal PDF salvato, niente "Apri su marchispa.it"), ricerca e preventivi (senza foto nel PDF del preventivo).
   `allineaNovita` copia agli account nuovi anche `novita_pdf` e `articoli_approvati` → `articoli_extra`. Non c'è ancora un "togli dagli articoli".
+
+## File del Budget da SharePoint (v6.44)
+
+Marchi mette i file del Budget di ogni agente in una cartella condivisa su SharePoint (per Manuel: sito AREALONGHITANO, `Shared Documents/General/Agenti
+Longhitano/053 MALFER MANUEL/Anno 2026`, con le sottocartelle dei mesi e i file Provvigioni (Excel), Report Target, Scheda Performance, Analisi pressione).
+**Ogni account ha il suo flusso e il suo indirizzo**: i file arrivano solo all'account del token (il papà crea il suo flusso con il suo account Marchi).
+- **Flusso Power Automate**: trigger SharePoint "Quando un file viene creato o modificato (solo proprietà)" (sito, raccolta Documenti, cartella "Anno 2026":
+  vale anche per le sottocartelle) → "Ottieni contenuto file" (Identificatore del file = `Identificatore` del trigger) → HTTP POST all'indirizzo personale
+  `https://calendario.webmalfer.workers.dev/budget/<uid>/<token>` con Corpo = espressione
+  `setProperty(setProperty(setProperty(setProperty(json('{}'), 'nome', triggerBody()?['{FilenameWithExtension}']), 'percorso', triggerBody()?['{FullPath}']), 'modificato', triggerBody()?['Modified']), 'file', body('Ottieni_contenuto_file'))`.
+- **Servizio** (Worker `calendario`, sezione "6) FILE DEL BUDGET DA SHAREPOINT", `riceviBudget`): token in `utenti/{uid}/impostazioni/budgetauto.token` (creato
+  dall'app; sbagliato = 404); solo PDF (`JVBER`) ed Excel (`UEsDB`/`0M8R4` con nome .xlsx/.xls) fino a ~9 MB, il resto si ignora senza notifica (risposta
+  `ignorato`). Non legge il file: lo salva in `utenti/{uid}/budget_file/<id>` (id = `f` + SHA-256 del percorso: lo stesso file aggiornato sostituisce quello di prima)
+  = {nome, percorso, modificato, ricevuto, tipo, parti, byte, stato: "nuovo", volte} + `<id>_0`, `_1`… = {b64} (900.000 caratteri; prima i pezzi, poi l'indice);
+  stessa chiamata ripetuta (stesso `modificato`) = `doppione`, niente notifica. Notifica "Nuovo file per il Budget" / "File del Budget aggiornato" con
+  `url: "/?vista=budget"` (`sw.js` manda `{tipo: "budget"}` all'app aperta).
+- **Nell'app** (blocco `bf*`): `subscribeBudgetFile` (dopo il login) guarda `budget_file`; ogni file "nuovo" (anche arrivato con l'app chiusa) si rimette insieme
+  e passa a `bdgCaricaFile` uno alla volta (`bfCoda`), poi stato "importato" / "ignorato" (file non riconosciuto) / "errore" con `esito`, e i pezzi si cancellano.
+  Se due dispositivi dello stesso account lo prendono insieme, il secondo si ferma. Impostazioni › **File del Budget da SharePoint** (`bfRender`, per tutti gli
+  account): "Crea il mio indirizzo", indirizzo con Copia, ultimi 8 file con l'esito, "Crea un nuovo indirizzo". I file già presenti prima del flusso non arrivano
+  (il trigger vale solo per file nuovi o modificati): si caricano a mano come sempre.
+- **Regole Firestore**: se non coprono già tutto `utenti/{uid}/…`, serve la regola per `utenti/{uid}/budget_file` (read, write, stessa condizione di `clienti`).
 
 ## Consegne LAC InTime (v6.25)
 

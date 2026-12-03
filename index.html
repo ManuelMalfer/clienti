@@ -965,6 +965,7 @@ body.pv-open .tema-btn{display:none}
 .nv-txt .nv-gia-tag{color:var(--accent);font-weight:600}
 .nv-az .nv-ok{color:var(--st-cliente);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--st-cliente) 55%,transparent);font-weight:700}
 .nov-url{display:flex;gap:8px;margin:6px 0 4px}
+.bf-el{list-style:none;margin:8px 0;padding:0}.bf-el li{padding:6px 0;border-bottom:1px solid var(--line,#ddd)}.bf-el b{display:block;font-weight:600;overflow-wrap:anywhere}.bf-el small{color:var(--muted,#666)}
 .nov-url .input{flex:1;min-width:0;font-size:12.5px}
 .cn-testa{margin-top:22px}
 .cn-tog{display:flex;align-items:center;gap:8px;width:100%;background:none;border:0;padding:0;font:inherit;color:inherit;text-align:left;cursor:pointer}
@@ -2342,8 +2343,8 @@ if(!configured){
   showLogin();
 } else {
   onAuthStateChanged(auth, user => {
-    if(user){ uid = user.uid; showApp(); prefCarica(); subscribe(); subscribeRosario(); subscribeRosCfg(); subscribeRosProm(); pvStart(); rcStart(); gLoad(); subscribeGcal(); subscribeNovita(); nvDaLink(); }
-    else { pvStop(); rcStop(); unsubscribeGcal(); unsubscribeNovita(); if(unsub){ unsub(); unsub = null; } if(unsubRos){ unsubRos(); unsubRos = null; } if(unsubCfg){ unsubCfg(); unsubCfg = null; } if(unsubProm){ unsubProm(); unsubProm = null; } promemoria = []; rosario = []; rosCfg = {}; rosTg = {}; rosStato = {}; uid = null; clienti = []; ui.q = ui.stato = ui.luogo = ui.tipo = ""; showLogin(); }
+    if(user){ uid = user.uid; showApp(); prefCarica(); subscribe(); subscribeRosario(); subscribeRosCfg(); subscribeRosProm(); pvStart(); rcStart(); gLoad(); subscribeGcal(); subscribeNovita(); subscribeBudgetFile(); nvDaLink(); }
+    else { pvStop(); rcStop(); unsubscribeGcal(); unsubscribeNovita(); unsubscribeBudgetFile(); if(unsub){ unsub(); unsub = null; } if(unsubRos){ unsubRos(); unsubRos = null; } if(unsubCfg){ unsubCfg(); unsubCfg = null; } if(unsubProm){ unsubProm(); unsubProm = null; } promemoria = []; rosario = []; rosCfg = {}; rosTg = {}; rosStato = {}; uid = null; clienti = []; ui.q = ui.stato = ui.luogo = ui.tipo = ""; showLogin(); }
   });
 }
 $("#loginForm").addEventListener("submit", async e => {
@@ -4999,7 +5000,11 @@ function nvTile(){
   return `<button type="button" class="ct-tile nv-tile" data-artop="-2" style="--c:#E86A40"><span class="ct-ti">${nvStella(26)}</span><b>Novità Marchi</b><small>${nvAttive().length ? nvAttive().length + " prodotti" + (n ? " · <b class=\"nv-n\">" + n + (n === 1 ? " nuovo" : " nuovi") + "</b>" : "") : "Nuovi inserimenti da SharePoint"}</small></button>`;
 }
 function nvApri(){ if(ui.view !== "articoli") go("articoli"); art.top = -2; art.sub = -1; art.q = ""; $("#arQ").value = ""; renderArticoli(); window.scrollTo(0, 0); }
-function nvDaLink(){ if(new URLSearchParams(location.search).get("vista") === "novita"){ history.replaceState(null, "", location.pathname); setTimeout(nvApri, 300); } }
+function nvDaLink(){
+  const v = new URLSearchParams(location.search).get("vista");
+  if(v === "novita"){ history.replaceState(null, "", location.pathname); setTimeout(nvApri, 300); }
+  if(v === "budget"){ history.replaceState(null, "", location.pathname); setTimeout(() => go("budget"), 300); }
+}
 function nvHTML(){
   const q = norm(art.q), viste = pref.novitaViste || "";
   const L = nvAttive().filter(n => !q || norm([n.codice, n.desc, n.cat, n.info, n.sett].join(" ")).includes(q));
@@ -5074,7 +5079,7 @@ async function pushDisattiva(){
     toast("Notifiche disattivate su questo dispositivo"); pushRender();
   } catch(err){ fail(err); }
 }
-navigator.serviceWorker && navigator.serviceWorker.addEventListener("message", e => { if(e.data && e.data.tipo === "novita") nvApri(); });
+navigator.serviceWorker && navigator.serviceWorker.addEventListener("message", e => { if(e.data && e.data.tipo === "novita") nvApri(); if(e.data && e.data.tipo === "budget") go("budget"); });
 if("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) navigator.serviceWorker.register("sw.js").catch(() => {});
 
 // indirizzo per Power Automate
@@ -5099,6 +5104,80 @@ async function novNuovoLink(){
   try { novImp = { token: calToken(), creato: nowISO() }; await setDoc(novRef(), novImp); novRender(); toast("Nuovo indirizzo creato: copialo in Power Automate"); } catch(err){ fail(err); }
 }
 
+/* ---------- File del Budget da SharePoint (v6.44) ----------
+   Il flusso Power Automate di ogni account manda i file della sua cartella "Anno 2026" al servizio (CAL_SERVIZIO/budget/<uid>/<token>,
+   token in utenti/{uid}/impostazioni/budgetauto), che li salva in utenti/{uid}/budget_file/<id> (+ pezzi <id>_0, _1…) e manda la notifica.
+   Qui l'app li legge come "Carica scheda" (bdgCaricaFile), segna l'esito e cancella i pezzi. Ogni account vede solo i suoi. */
+const bfRef = () => doc(db, "utenti", uid, "impostazioni", "budgetauto");
+let bfImp = null, bfFile = [], unsubBf = null;
+const bfInCorso = new Set();
+const bfUrl = () => bfImp && bfImp.token ? CAL_SERVIZIO + "/budget/" + uid + "/" + bfImp.token : "";
+function subscribeBudgetFile(){
+  if(unsubBf) unsubBf();
+  unsubBf = onSnapshot(collection(db, "utenti", uid, "budget_file"), s => {
+    bfFile = s.docs.filter(d => !/_\d+$/.test(d.id)).map(d => ({ id: d.id, ...d.data() })).sort((a, b) => String(b.ricevuto || "").localeCompare(String(a.ricevuto || "")));
+    bfFile.filter(f => f.stato === "nuovo" && !bfInCorso.has(f.id + "|" + f.ricevuto)).forEach(f => bfImporta(f));
+    if($("#dlgSet") && $("#dlgSet").open) bfRender();
+  }, () => {});
+}
+function unsubscribeBudgetFile(){ if(unsubBf){ unsubBf(); unsubBf = null; } bfFile = []; bfImp = null; bfInCorso.clear(); }
+let bfCoda = Promise.resolve();
+function bfImporta(f){
+  const chiave = f.id + "|" + f.ricevuto; bfInCorso.add(chiave);
+  const mio = uid;
+  bfCoda = bfCoda.then(async () => {
+    if(uid !== mio) return;
+    const iRef = doc(db, "utenti", uid, "budget_file", f.id);
+    let esito, stato;
+    try {
+      const pezzi = [];
+      for(let k = 0; k < (f.parti || 0); k++){
+        const s = await getDoc(doc(db, "utenti", uid, "budget_file", f.id + "_" + k));
+        if(!s.exists()) throw Object.assign(new Error("file incompleto"), { mancante: true });
+        pezzi.push(s.data().b64 || "");
+      }
+      const bin = atob(pezzi.join("")), u8 = new Uint8Array(bin.length);
+      for(let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      if(f.tipo !== "pdf") for(let t = 0; !window.XLSX && t < 40; t++) await new Promise(r => setTimeout(r, 250));
+      const file = new File([u8], f.nome || "file", { type: f.tipo === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+      esito = await bdgCaricaFile(file); stato = "importato";
+      toast("Arrivato da SharePoint: " + esito, 6000);
+      if(ui.view === "budget") renderBudget();
+    } catch(err){
+      // un altro dispositivo dello stesso account può averlo già importato (e tolto i pezzi)
+      const s = await getDoc(iRef).catch(() => null);
+      if(s && s.exists() && s.data().stato !== "nuovo") return;
+      if(err && err.mancante) return;
+      const msg = err && err.message ? err.message : "non riesco a leggerlo";
+      stato = /Non riconosco/.test(msg) ? "ignorato" : "errore"; esito = msg;
+      if(stato === "errore") toast("File del Budget «" + (f.nome || "") + "» non caricato: " + msg, 8000);
+    }
+    try {
+      await updateDoc(iRef, { stato, esito: String(esito || "").slice(0, 300), importato: nowISO() });
+      for(let k = 0; k < (f.parti || 0); k++) await deleteDoc(doc(db, "utenti", uid, "budget_file", f.id + "_" + k));
+    } catch(e){}
+  });
+}
+async function bfRender(){
+  const box = $("#setBfB"); if(!box) return;
+  try { if(!bfImp){ const s = await getDoc(bfRef()); bfImp = s.exists() ? s.data() : {}; } } catch(err){ box.innerHTML = `<p class="pv-hint">Non riesco a leggere l’impostazione.</p>`; return; }
+  if(!bfImp.token){
+    box.innerHTML = `<p class="pv-hint">I file della tua cartella Marchi “Anno 2026” (provvigioni, report target, scheda performance, analisi pressione) possono arrivare da soli nel Budget, con una notifica. Serve un flusso Power Automate con il <b>tuo</b> account Marchi e un indirizzo personale.</p>
+      <div class="gc-az"><button class="btn" type="button" id="bfCrea">Crea il mio indirizzo</button></div>`;
+    return;
+  }
+  const ST = { nuovo: "in arrivo", importato: "caricato", errore: "errore", ignorato: "non serve al Budget" };
+  box.innerHTML = `<p class="pv-hint">Nel tuo flusso Power Automate, nell’azione <b>HTTP</b> (metodo POST), incolla questo indirizzo. È solo tuo: i file arrivano solo in questo account.</p>
+    <div class="nov-url"><input class="input" id="bfUrl" readonly value="${esc(bfUrl())}" aria-label="Indirizzo per Power Automate"><button class="btn" type="button" id="bfCopia">Copia</button></div>
+    ${bfFile.length ? `<ul class="bf-el">${bfFile.slice(0, 8).map(f => `<li><b>${esc(f.nome || "")}</b><small>${esc(gcQuando(f.ricevuto || ""))} · ${esc(ST[f.stato] || f.stato || "")}${f.esito ? " – " + esc(f.esito) : ""}</small></li>`).join("")}</ul>` : `<p class="gc-st">Ancora nessun file ricevuto.</p>`}
+    <p class="pv-hint">Se hai dato l’indirizzo a qualcuno per sbaglio, crea un nuovo indirizzo (poi va cambiato anche in Power Automate).</p>
+    <div class="gc-az"><button class="btn" type="button" id="bfNuovo">Crea un nuovo indirizzo</button></div>`;
+}
+async function bfNuovoLink(chiedi){
+  if(chiedi && !confirm("Creare un nuovo indirizzo? Quello vecchio smette subito di funzionare: dovrai incollare quello nuovo in Power Automate.")) return;
+  try { bfImp = { token: calToken(), creato: nowISO() }; await setDoc(bfRef(), bfImp); bfRender(); toast("Indirizzo creato: copialo in Power Automate"); } catch(err){ fail(err); }
+}
+
 /* ---------- Impostazioni (v6.6): tasto con l'ingranaggio in basso a sinistra ---------- */
 // account collegato, tema (stile Classico / Livrea Marchi + modalità come il telefono / chiara / scura), colori degli stati.
 // Tutto in utenti/{uid}/impostazioni/preferenze (tema, stile, colori): vale su ogni dispositivo dell'account.
@@ -5116,8 +5195,9 @@ function setRender(){
   const t = pref.tema || "", col = pref.colori || {};
   $("#setBody").innerHTML = `
     <section class="set-sez"><h3>Account</h3>
-      <div class="set-acc"><div><small>Accesso effettuato come</small><b>${esc(email || "–")}</b><small>App versione 6.43 (v6.43)</small></div><button class="btn" type="button" id="setEsci">Esci</button></div></section>
+      <div class="set-acc"><div><small>Accesso effettuato come</small><b>${esc(email || "–")}</b><small>App versione 6.44 (v6.44)</small></div><button class="btn" type="button" id="setEsci">Esci</button></div></section>
     <section class="set-sez"><h3>Notifiche su questo dispositivo</h3><div id="setPush"><p class="pv-hint">Controllo…</p></div></section>
+    <section class="set-sez" id="setBf"><h3>File del Budget da SharePoint</h3><div id="setBfB"><p class="pv-hint">Controllo…</p></div></section>
     <section class="set-sez hidden" id="setNov"><h3>Novità Marchi da SharePoint</h3><div id="setNovB"><p class="pv-hint">Controllo…</p></div></section>
     <section class="set-sez"><h3>Dati</h3>
       <div class="set-dati"><button class="btn" type="button" id="setImp">Importa da Excel</button><button class="btn" type="button" id="setExp">Esporta in Excel</button><button class="btn" type="button" id="setUni">Collega fatturazioni e destinazioni</button></div>
@@ -5130,7 +5210,7 @@ function setRender(){
       ${STATI.map(([k, n]) => `<label class="set-col"><i style="--c:var(${stVar(k)})"></i><span>${esc(n)}</span><input type="color" data-col="${k}" value="${col[k] || setColoreOra(k)}" aria-label="Colore di ${esc(n)}"></label>`).join("")}
       <button class="btn" type="button" id="setColReset" style="margin-top:12px"${Object.keys(col).length ? "" : " disabled"}>Ripristina i colori originali</button>
       <p class="pv-hint" style="margin:8px 0 0">I colori valgono nell’elenco, nelle schede, nel Giro e sulla mappa, sia in modalità chiara sia scura.</p></section>`;
-  pushRender(); novRender();
+  pushRender(); novRender(); bfRender();
 }
 $("#setBtn").addEventListener("click", () => { setRender(); $("#dlgSet").showModal(); });
 $("#setBody").addEventListener("click", e => {
@@ -5148,6 +5228,9 @@ $("#setBody").addEventListener("click", e => {
   if(e.target.closest("#pushOff")){ pushDisattiva(); return; }
   if(e.target.closest("#novCopia")){ navigator.clipboard.writeText($("#novUrl").value).then(() => toast("Indirizzo copiato: incollalo in Power Automate")).catch(() => { $("#novUrl").select(); toast("Seleziona e copia l'indirizzo a mano"); }); return; }
   if(e.target.closest("#novNuovo")){ novNuovoLink(); return; }
+  if(e.target.closest("#bfCrea")){ bfNuovoLink(false); return; }
+  if(e.target.closest("#bfNuovo")){ bfNuovoLink(true); return; }
+  if(e.target.closest("#bfCopia")){ navigator.clipboard.writeText($("#bfUrl").value).then(() => toast("Indirizzo copiato: incollalo in Power Automate")).catch(() => { $("#bfUrl").select(); toast("Seleziona e copia l'indirizzo a mano"); }); return; }
 });
 $("#setBody").addEventListener("input", e => {
   const k = e.target.dataset.col; if(!k) return;

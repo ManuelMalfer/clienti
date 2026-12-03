@@ -44,7 +44,8 @@
 //   POST /icloud/scegli | /icloud/scollega | /icloud/sincronizza   come per Google
 //   POST /intime/collega { user, pass } | /intime/sincronizza | /intime/scollega   (login app) consegne LAC InTime
 //   POST /novita/<uid>/<token>         (Power Automate) un prodotto { id, codice, descrizione, … } oppure { voci: [ … ], notifica }
-//   POST /push/prova                   (login app) notifica di prova a tutti i dispositivi dell'utente
+//   POST /budget/<uid>/<token>         (Power Automate, v6.44) un file della cartella del Budget { nome, percorso, modificato, file }
+//   POST /push/prova                  (login app) notifica di prova a tutti i dispositivi dell'utente
 //   Segreto in più (v6.32): VAPID_PRIVATE = chiave privata delle notifiche (JSON { kty, crv, x, y, d })
 //   utenti/{uid}/impostazioni/icloud e icloud_eventi: stato e appuntamenti iCloud per l'app (come gcal e gcal_eventi)
 
@@ -1823,6 +1824,65 @@ export async function allineaNovita(env, soloUid){
   return { copiate, foto };
 }
 
+/* =====================================================================================
+   6) FILE DEL BUDGET DA SHAREPOINT (v6.44)
+   Il flusso Power Automate di OGNI account (con il suo account Marchi) a ogni file creato o modificato nella sua cartella
+   "Anno 2026" fa una POST a /budget/<uid>/<token> (token in utenti/{uid}/impostazioni/budgetauto.token, creato dall'app)
+   con { nome, percorso, modificato, file: { "$content-type", "$content" } }. Il servizio NON legge il file: lo salva solo
+   nell'account di quel token, in utenti/{uid}/budget_file/<id> = { nome, percorso, modificato, ricevuto, tipo, parti,
+   byte, stato: "nuovo" } + <id>_0, <id>_1… = { b64 } (pezzi da 900.000 caratteri), e manda la notifica a quell'account.
+   L'app lo legge come "Carica scheda" (bdgCaricaFile), poi segna stato "importato"/"errore"/"ignorato" e cancella i pezzi.
+   ===================================================================================== */
+const PERC_BDG = /^\/budget\/([A-Za-z0-9_-]{6,128})\/([a-f0-9]{32,128})$/;
+const BDG_MAX = 12000000;                                   // caratteri base64 (~9 MB di file)
+// tipo del file dal contenuto e dal nome: solo PDF ed Excel servono al Budget
+export function fileBudget(v, nome){
+  if(v && typeof v === "object") v = v.$content || v.content || v.b64 || "";
+  if(typeof v !== "string" || !v) return { errore: "file mancante" };
+  const b64 = v.replace(/^data:[^,]*,/, "").replace(/\s+/g, "");
+  if(!/^[A-Za-z0-9+/]+=*$/.test(b64) || b64.length < 40) return { errore: "file non valido (serve il contenuto in base64)" };
+  if(b64.length > BDG_MAX) return { errore: "file troppo grande" };
+  const tipo = b64.startsWith("JVBER") ? "pdf" : b64.startsWith("UEsDB") && /\.xls[xm]?$/i.test(nome) ? "xlsx" : b64.startsWith("0M8R4") && /\.xls$/i.test(nome) ? "xls" : "";
+  return tipo ? { b64, tipo } : { ignora: true };
+}
+async function idFileBudget(percorso){
+  const h = new Uint8Array(await crypto.subtle.digest("SHA-256", te(percorso.toLowerCase())));
+  return "f" + [...h.slice(0, 12)].map(x => x.toString(16).padStart(2, "0")).join("");
+}
+async function riceviBudget(req, env, uid, token){
+  const imp = await leggiDoc(env, "utenti/" + uid + "/impostazioni/budgetauto");
+  if(!imp || !uguali(String(imp.token || ""), token)) return json({ errore: "collegamento non valido" }, 404, {});
+  const testo = await req.text();
+  if(testo.length > BDG_MAX + 200000) return json({ errore: "file troppo grande" }, 413, {});
+  let c; try { c = JSON.parse(testo); } catch(e){ return json({ errore: "il corpo deve essere JSON" }, 400, {}); }
+  if(!c || typeof c !== "object") return json({ errore: "il corpo deve essere JSON" }, 400, {});
+  const nome = testoNov(c.nome || c.name || c["{FilenameWithExtension}"] || c.FileLeafRef, 200).replace(/[\/\\]/g, "_");
+  const percorso = testoNov(c.percorso || c.path || c["{FullPath}"] || c.FileRef || nome, 500);
+  if(!nome) return json({ errore: "manca il nome del file" }, 400, {});
+  const modificato = testoNov(c.modificato || c.Modified || "", 40);
+  const f = fileBudget(c.file !== undefined ? c.file : c.contenuto, nome);
+  if(f.ignora || !/\.(pdf|xlsx?|xlsm)$/i.test(nome)) return json({ ok: true, ignorato: true, motivo: "non è un PDF o un Excel" }, 200, {});
+  if(f.errore) return json({ errore: f.errore }, f.errore === "file troppo grande" ? 413 : 400, {});
+  const id = await idFileBudget(percorso), cart = "utenti/" + uid + "/budget_file/";
+  const prima = await leggiDoc(env, cart + id);
+  // Power Automate può ripetere la stessa chiamata: stesso file con la stessa data di modifica già arrivato = niente di nuovo
+  if(prima && modificato && prima.modificato === modificato && prima.stato !== "errore") return json({ ok: true, doppione: true }, 200, {});
+  const parti = []; for(let i = 0; i < f.b64.length; i += 900000) parti.push(f.b64.slice(i, i + 900000));
+  const ora = new Date().toISOString();
+  // prima i pezzi, l'indice per ultimo: l'app non vede mai un file a metà
+  let gruppo = [], peso = 0;
+  for(let k = 0; k < parti.length; k++){
+    if(gruppo.length && peso + parti[k].length > 6000000){ await scrivi(env, gruppo); gruppo = []; peso = 0; }
+    gruppo.push({ percorso: cart + id + "_" + k, dati: { b64: parti[k] } }); peso += parti[k].length;
+  }
+  if(gruppo.length) await scrivi(env, gruppo);
+  await scrivi(env, [{ percorso: cart + id, dati: { nome, percorso, modificato, ricevuto: ora, tipo: f.tipo, parti: parti.length,
+    byte: Math.floor(f.b64.length * 3 / 4), stato: "nuovo", volte: ((prima && prima.volte) || 0) + 1 } }]);
+  const p = await mandaPush(env, uid, { titolo: prima ? "File del Budget aggiornato" : "Nuovo file per il Budget", testo: nome + "\nTocca per caricarlo nel Budget", url: "/?vista=budget", tag: "budget-" + id })
+    .catch(e => ({ errore: e.message }));
+  return json({ ok: true, id, parti: parti.length, notifiche: p.inviate || 0, ...(p.errore ? { avviso: p.errore } : {}) }, 200, {});
+}
+
 /* ---------- pagine e risposte ---------- */
 const pagina = (titolo, testo, app) => new Response(`<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${titolo}</title>
 <style>body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#F3F5F4;color:#1C2B2E;display:grid;place-items:center;min-height:100vh;margin:0;padding:16px}
@@ -1862,6 +1922,12 @@ export default {
     if(mn){
       if(req.method !== "POST") return new Response("usa POST", { status: 405 });
       try { return await riceviNovita(req, env, mn[1], mn[2]); }
+      catch(e){ return json({ errore: "errore del servizio" }, 500, {}); }
+    }
+    const mb = PERC_BDG.exec(p);
+    if(mb){
+      if(req.method !== "POST") return new Response("usa POST", { status: 405 });
+      try { return await riceviBudget(req, env, mb[1], mb[2]); }
       catch(e){ return json({ errore: "errore del servizio" }, 500, {}); }
     }
     const mf = PERCORSO.exec(p);
