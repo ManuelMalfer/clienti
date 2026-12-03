@@ -5116,7 +5116,7 @@ function setRender(){
   const t = pref.tema || "", col = pref.colori || {};
   $("#setBody").innerHTML = `
     <section class="set-sez"><h3>Account</h3>
-      <div class="set-acc"><div><small>Accesso effettuato come</small><b>${esc(email || "–")}</b><small>App versione 6.42 (v6.42)</small></div><button class="btn" type="button" id="setEsci">Esci</button></div></section>
+      <div class="set-acc"><div><small>Accesso effettuato come</small><b>${esc(email || "–")}</b><small>App versione 6.43 (v6.43)</small></div><button class="btn" type="button" id="setEsci">Esci</button></div></section>
     <section class="set-sez"><h3>Notifiche su questo dispositivo</h3><div id="setPush"><p class="pv-hint">Controllo…</p></div></section>
     <section class="set-sez hidden" id="setNov"><h3>Novità Marchi da SharePoint</h3><div id="setNovB"><p class="pv-hint">Controllo…</p></div></section>
     <section class="set-sez"><h3>Dati</h3>
@@ -5166,7 +5166,7 @@ const ordineFatto = (c, iso) => (c.ordiniFatti || []).includes(iso);
 function renderGiro(){
   $("#daysStrip").innerHTML = DAY_SHORT.map((d,i) => {
     const iso = giroData(i), n = clienti.filter(c => (c.giorniOrdine||[]).includes(DAYS[i]) && !chiusoIl(c, iso)).length;
-    return `<button type="button" data-day="${i}" aria-pressed="${i === ui.giro}" class="${i === todayIdx ? "today" : ""}">${d}<span class="dt">${iso.slice(8, 10)}/${iso.slice(5, 7)}</span><span class="n">${n} ord.</span></button>`;
+    return `<button type="button" data-day="${i}" aria-pressed="${i === ui.giro}" class="${i === todayIdx ? "today" : ""}">${d.toUpperCase()}<span class="dt">${iso.slice(8, 10)}/${iso.slice(5, 7)}</span><span class="n">${n} ord.</span></button>`;
   }).join("");
   const day = DAYS[ui.giro], iso = giroData(ui.giro);
   const byPlace = (a,b) => (a.luogo||"").localeCompare(b.luogo||"","it") || (a.nome||"").localeCompare(b.nome||"","it");
