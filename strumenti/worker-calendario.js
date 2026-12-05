@@ -1559,6 +1559,24 @@ export class InTime {
   }
 }
 
+// notifiche delle consegne (v6.46, se l'utente le ha accese nel Giro: impostazioni/consegne.notifiche): una consegna che c'era già
+// prima e non era consegnata, ora "Consegnato" → notifica. Le consegne nuove già consegnate (es. il primo giro del giorno) non avvisano.
+export function consegnateOra(vecchie, nuove){
+  const k = x => x.rif + "|" + x.cliente + "|" + x.giorno;
+  const prima = new Map((Array.isArray(vecchie) ? vecchie : []).map(x => [k(x), x]));
+  return (nuove || []).filter(x => { const p = prima.get(k(x)); return p && !itConsegnato(p.stato) && itConsegnato(x.stato); });
+}
+async function avvisaConsegnate(env, uid, vecchie, nuove){
+  const ok = consegnateOra(vecchie, nuove);
+  if(!ok.length) return 0;
+  const nome = s => String(s || "").toLowerCase().replace(/(^|[\s'"(\-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+  const msg = ok.length === 1
+    ? { titolo: "Consegnato ✓", testo: nome(ok[0].cliente) + (ok[0].ind ? "\n" + nome(ok[0].ind) : ""), url: "/?vista=giro", tag: "cons-" + ok[0].rif }
+    : { titolo: ok.length + " consegne consegnate ✓", testo: ok.map(x => nome(x.cliente)).join(", "), url: "/?vista=giro", tag: "cons-" + ok.map(x => x.rif).join("-").slice(0, 60) };
+  await mandaPush(env, uid, msg).catch(() => {});
+  return ok.length;
+}
+
 // legge le consegne di un utente e le salva per l'app
 export async function sincronizzaConsegne(env, uid, opz = {}){
   const S = opz.S !== undefined ? opz.S : await leggiDoc(env, "consegne_segreti/" + uid);
@@ -1568,11 +1586,13 @@ export async function sincronizzaConsegne(env, uid, opz = {}){
   const app = "utenti/" + uid + "/impostazioni/consegne", ora = new Date().toISOString();
   try {
     const righe = await it.consegne();
+    const prima = await leggiDoc(env, app).catch(() => null);
     await scrivi(env, [
       { percorso: app, campi: ["collegato", "user", "agg", "errore", "righe", "diag"], dati: { collegato: true, user: S.user, agg: ora, errore: null, righe, diag: it.diag || "" } },
       ...(it.cookie !== S.cookie || S.bloccato ? [{ percorso: "consegne_segreti/" + uid, campi: ["cookie", "bloccato"], dati: { cookie: it.cookie, bloccato: false } }] : [])
     ]);
-    return { consegne: righe.length };
+    const notificate = prima && prima.notifiche ? await avvisaConsegnate(env, uid, prima.righe, righe) : 0;
+    return { consegne: righe.length, ...(notificate ? { notificate } : {}) };
   } catch(e){
     const pw = e instanceof Errore && e.stato === 401;
     await scrivi(env, [

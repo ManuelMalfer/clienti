@@ -24,7 +24,7 @@ self.addEventListener("notificationclick", e => {
     const finestre = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     for(const c of finestre){
       if(c.url.startsWith(self.registration.scope)){
-        c.postMessage({ tipo: /vista=budget/.test(url) ? "budget" : "novita" });
+        c.postMessage({ tipo: /vista=budget/.test(url) ? "budget" : /vista=giro/.test(url) ? "giro" : "novita" });
         return c.focus();
       }
     }

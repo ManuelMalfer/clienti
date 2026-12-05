@@ -2083,6 +2083,8 @@ dialog.rc-dlg{max-width:720px}
         <p class="gc-acc" id="cnAcc"></p>
         <p class="gc-st" id="cnSt"></p>
         <p class="pv-hint">Le consegne si aggiornano da sole ogni 10 minuti, dalle 5 alle 21. Con <b>Sincronizza</b> le rileggi subito da LAC.</p>
+        <label class="chk cal-chk"><input type="checkbox" id="cnNotif"><span>Avvisami con una notifica quando una consegna diventa <b>Consegnato</b> (anche con l’app chiusa)</span></label>
+        <p class="pv-hint">La notifica arriva sui dispositivi dove hai attivato le notifiche (Impostazioni › Notifiche su questo dispositivo).</p>
         <div class="gc-az"><button class="btn btn-primary" type="button" id="cnSyncDlg">Sincronizza</button><button class="btn" type="button" id="cnCambia">Cambia nome utente o password</button><button class="btn btn-danger" type="button" id="cnStacca">Scollega</button></div>
       </div>
     </div>
@@ -5086,6 +5088,7 @@ function nvDaLink(){
   const v = new URLSearchParams(location.search).get("vista");
   if(v === "novita"){ history.replaceState(null, "", location.pathname); setTimeout(nvApri, 300); }
   if(v === "budget"){ history.replaceState(null, "", location.pathname); setTimeout(() => go("budget"), 300); }
+  if(v === "giro"){ history.replaceState(null, "", location.pathname); setTimeout(() => go("giro"), 300); }
 }
 function nvHTML(){
   const q = norm(art.q), viste = pref.novitaViste || "";
@@ -5161,7 +5164,7 @@ async function pushDisattiva(){
     toast("Notifiche disattivate su questo dispositivo"); pushRender();
   } catch(err){ fail(err); }
 }
-navigator.serviceWorker && navigator.serviceWorker.addEventListener("message", e => { if(e.data && e.data.tipo === "novita") nvApri(); if(e.data && e.data.tipo === "budget") go("budget"); });
+navigator.serviceWorker && navigator.serviceWorker.addEventListener("message", e => { if(e.data && e.data.tipo === "novita") nvApri(); if(e.data && e.data.tipo === "budget") go("budget"); if(e.data && e.data.tipo === "giro") go("giro"); });
 if("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) navigator.serviceWorker.register("sw.js").catch(() => {});
 
 // indirizzo per Power Automate
@@ -5277,7 +5280,7 @@ function setRender(){
   const t = pref.tema || "", col = pref.colori || {};
   $("#setBody").innerHTML = `
     <section class="set-sez"><h3>Account</h3>
-      <div class="set-acc"><div><small>Accesso effettuato come</small><b>${esc(email || "–")}</b><small>App versione 6.45 (v6.45)</small></div><button class="btn" type="button" id="setEsci">Esci</button></div></section>
+      <div class="set-acc"><div><small>Accesso effettuato come</small><b>${esc(email || "–")}</b><small>App versione 6.46 (v6.46)</small></div><button class="btn" type="button" id="setEsci">Esci</button></div></section>
     <section class="set-sez"><h3>Notifiche su questo dispositivo</h3><div id="setPush"><p class="pv-hint">Controllo…</p></div></section>
     <section class="set-sez" id="setBf"><h3>File del Budget da SharePoint</h3><div id="setBfB"><p class="pv-hint">Controllo…</p></div></section>
     <section class="set-sez hidden" id="setNov"><h3>Novità Marchi da SharePoint</h3><div id="setNovB"><p class="pv-hint">Controllo…</p></div></section>
@@ -5535,7 +5538,17 @@ function cnRender(){
   $("#cnAcc").innerHTML = "Collegato come <b>" + esc(cons.user || "") + "</b>";
   $("#cnSt").textContent = cons.errore ? "Problema: " + cons.errore : "Ultimo aggiornamento: " + gcQuando(cons.agg);
   $("#cnSt").classList.toggle("err", !!cons.errore);
+  $("#cnNotif").checked = !!cons.notifiche;
 }
+// notifiche delle consegne (v6.46): il servizio le manda quando una consegna passa a "Consegnato"
+$("#cnNotif").addEventListener("change", async e => {
+  const on = e.target.checked;
+  try {
+    await setDoc(gcRef("consegne"), { notifiche: on }, { merge: true });
+    cons = { ...cons, notifiche: on };
+    toast(on ? "Ti avviso quando una consegna viene consegnata" : "Notifiche delle consegne spente");
+  } catch(err){ e.target.checked = !on; toast("Non riesco a salvare: " + (err.message || err), 6000); }
+});
 function cnApri(){
   $("#cnUser").value = cons.user || ""; $("#cnPass").value = ""; $("#cnErr").classList.add("hidden");
   cnRender(); $("#dlgCn").showModal();
