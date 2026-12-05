@@ -643,6 +643,12 @@ Longhitano/053 MALFER MANUEL/Anno 2026`, con le sottocartelle dei mesi e i file 
   Se due dispositivi dello stesso account lo prendono insieme, il secondo si ferma. Impostazioni › **File del Budget da SharePoint** (`bfRender`, per tutti gli
   account): "Crea il mio indirizzo", indirizzo con Copia, ultimi 8 file con l'esito, "Crea un nuovo indirizzo". I file già presenti prima del flusso non arrivano
   (il trigger vale solo per file nuovi o modificati): si caricano a mano come sempre.
+- **Account del papà (Massimiliano, 05/12/2026)**: il suo account Marchi NON ha la licenza Premium, quindi niente azione HTTP. Il suo flusso
+  "Budget nell'app" (trigger sulla cartella `025 MALFER MASSIMILIANO/Anno 2026` → Ottieni contenuto file) manda un'**email** a Manuel con oggetto
+  "budget Papa'" e il file allegato; in Outlook di Manuel una regola sposta queste email (mittente malfer@marchispa.com, oggetto con "budget Papa")
+  nella cartella `Posta in arrivo/Budget papà` già lette; il flusso di Manuel **"Ponte budget papà"** (trigger: nuovo messaggio in quella cartella,
+  con allegati) per ogni allegato fa la POST all'indirizzo `/budget/<uid papà>/<token>` con
+  `{nome, percorso: "papa/"+nome, modificato: data di ricezione, file: contentBytes}`. Provato: file arrivato "importato".
 - **Regole Firestore**: se non coprono già tutto `utenti/{uid}/…`, serve la regola per `utenti/{uid}/budget_file` (read, write, stessa condizione di `clienti`).
 
 ## Consegne LAC InTime (v6.25)
