@@ -2016,6 +2016,7 @@ dialog.rc-dlg{max-width:720px}
             <div class="gc-vedi"><span>Calendari da vedere nell’app</span><div id="icMostra"></div></div>
             <p class="gc-st" id="icSt"></p>
             <div class="gi-box"><p class="gc-st" id="icGiroSt"></p><button class="btn btn-primary" type="button" id="icGiro">Collega il tuo giro</button></div>
+            <div class="gi-box"><p class="gc-st" id="icCreaSt"></p><button class="btn btn-primary" type="button" id="icCrea">Metti gli ordini nel calendario</button></div>
             <div class="gc-az"><button class="btn" type="button" id="icSync">Sincronizza ora</button><button class="btn btn-danger" type="button" id="icStacca">Scollega iCloud</button></div>
           </div>
           <p class="pv-hint gc-uno">Gli appuntamenti vanno in <b>un solo</b> calendario, di Google o di iCloud: scegliendolo qui si tolgono dall’altro. Dall’altro servizio si vedono comunque i tuoi impegni.</p>
@@ -5280,7 +5281,7 @@ function setRender(){
   const t = pref.tema || "", col = pref.colori || {};
   $("#setBody").innerHTML = `
     <section class="set-sez"><h3>Account</h3>
-      <div class="set-acc"><div><small>Accesso effettuato come</small><b>${esc(email || "–")}</b><small>App versione 6.46 (v6.46)</small></div><button class="btn" type="button" id="setEsci">Esci</button></div></section>
+      <div class="set-acc"><div><small>Accesso effettuato come</small><b>${esc(email || "–")}</b><small>App versione 6.47 (v6.47)</small></div><button class="btn" type="button" id="setEsci">Esci</button></div></section>
     <section class="set-sez"><h3>Notifiche su questo dispositivo</h3><div id="setPush"><p class="pv-hint">Controllo…</p></div></section>
     <section class="set-sez" id="setBf"><h3>File del Budget da SharePoint</h3><div id="setBfB"><p class="pv-hint">Controllo…</p></div></section>
     <section class="set-sez hidden" id="setNov"><h3>Novità Marchi da SharePoint</h3><div id="setNovB"><p class="pv-hint">Controllo…</p></div></section>
@@ -5333,7 +5334,7 @@ const ordineFatto = (c, iso) => (c.ordiniFatti || []).includes(iso);
 
 function renderGiro(){
   $("#daysStrip").innerHTML = DAY_SHORT.map((d,i) => {
-    const iso = giroData(i), n = clienti.filter(c => (c.giorniOrdine||[]).includes(DAYS[i]) && !chiusoIl(c, iso)).length;
+    const iso = giroData(i), n = clienti.filter(c => (c.giorniOrdine||[]).includes(DAYS[i]) && !chiusoIl(c, iso) && giroSettimana(c, DAYS[i], iso)).length;
     return `<button type="button" data-day="${i}" aria-pressed="${i === ui.giro}" class="${i === todayIdx ? "today" : ""}">${d.toUpperCase()}<span class="dt">${iso.slice(8, 10)}/${iso.slice(5, 7)}</span><span class="n">${n} ord.</span></button>`;
   }).join("");
   const day = DAYS[ui.giro], iso = giroData(ui.giro);
@@ -5343,7 +5344,7 @@ function renderGiro(){
   const cons = clienti.filter(c => (c.giorniConsegna||[]).includes(giornoCons) && !chiusoIl(c, isoCons));
   // ordini in ordine di orario (ora della voce del giro per quel giorno, altrimenti orarioOrdine; senza orario preciso in fondo), poi per località e nome (v6.23)
   const oraOrd = c => { const e = (c.giro || []).find(x => x.g === day); return ooOra((e && e.ora) || c.orarioOrdine) || "99:99"; };
-  const ord = clienti.filter(c => (c.giorniOrdine||[]).includes(day) && !chiusoIl(c, iso)).sort((a, b) => oraOrd(a).localeCompare(oraOrd(b)) || byPlace(a, b));
+  const ord = clienti.filter(c => (c.giorniOrdine||[]).includes(day) && !chiusoIl(c, iso) && giroSettimana(c, day, iso)).sort((a, b) => oraOrd(a).localeCompare(oraOrd(b)) || byPlace(a, b));
   $("#giroLbl").textContent = day;
 
   // mappa: verde dove quel giorno si consegna, giallo dove no (segue il giorno scelto, di base oggi)
@@ -5608,9 +5609,16 @@ function renderRichiami(){
 const CAL_GIORNI = ["Domenica", "Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato"];
 const CAL_MESI = ["Gennaio", "Febbraio", "Marzo", "Aprile", "Maggio", "Giugno", "Luglio", "Agosto", "Settembre", "Ottobre", "Novembre", "Dicembre"];
 const calD = iso => new Date(iso + "T12:00:00");
+// serie del calendario che si ripete ogni 2+ settimane (voce del giro con "ogni" e "dal"): l'ordine c'è solo nelle settimane giuste
+function giroSettimana(c, g, iso){
+  const v = (c.giro || []).find(e => e.g === g && e.ogni > 1 && e.dal); if(!v) return true;
+  const lun = d => { const x = new Date(d + "T12:00:00"); x.setDate(x.getDate() - (x.getDay() + 6) % 7); return x; };
+  const sett = Math.round((lun(iso) - lun(v.dal)) / 604800000);
+  return sett >= 0 && sett % v.ogni === 0;
+}
 const calOrdini = iso => {                       // ordini del giro da raccogliere quel giorno (giorniOrdine, clienti non chiusi)
   const g = CAL_GIORNI[calD(iso).getDay()];
-  return clienti.filter(c => (c.giorniOrdine || []).includes(g) && !chiusoIl(c, iso));
+  return clienti.filter(c => (c.giorniOrdine || []).includes(g) && !chiusoIl(c, iso) && giroSettimana(c, g, iso));
 };
 function renderCalendario(all, t){
   if(!ui.calSel) ui.calSel = t;
@@ -7179,6 +7187,14 @@ function icRender(){
   $("#icGiroSt").textContent = nGiro ? `Giro: ${nGiro} ${nGiro === 1 ? "evento ricorrente collegato" : "eventi ricorrenti collegati"} ai clienti. Giorni e orari dell'ordine si aggiornano nei due sensi.`
     : "Hai il giro nel calendario con eventi che si ripetono ogni settimana (📞 al telefono, 💼 di persona)? Collegali ai clienti: niente doppioni e giorni dell'ordine sempre allineati.";
   $("#icGiro").textContent = nGiro ? "Rivedi il giro collegato" : "Collega il tuo giro";
+  // ordini del giro che ci sono solo nell'app (v6.47): il servizio li crea nel calendario degli appuntamenti
+  const soloApp = clienti.filter(icSoloApp).length;
+  $("#icCreaSt").textContent = ical.giroCrea
+    ? (soloApp ? `Metto nel calendario gli ordini del giro che mancano: ne restano ${soloApp}, arrivano a gruppi di 25 ogni ora (o con Sincronizza ora).` : "Tutti gli ordini del giro sono nel calendario. Quelli che aggiungi nelle schede ci vanno da soli.")
+    : soloApp ? `${soloApp} ${soloApp === 1 ? "cliente ha" : "clienti hanno"} giorni d’ordine solo nell’app: sull’iPhone non li vedi. Mettili nel calendario come eventi che si ripetono ogni settimana, collegati come gli altri.` : "";
+  $("#icCrea").textContent = ical.giroCrea ? "Non metterli più da soli" : `Metti ${soloApp} ordini nel calendario`;
+  $("#icCrea").className = "btn" + (ical.giroCrea ? "" : " btn-primary");
+  $("#icCrea").closest(".gi-box").classList.toggle("hidden", !ical.calId || (!soloApp && !ical.giroCrea));
   $("#icOff").classList.toggle("hidden", on); $("#icOn").classList.toggle("hidden", !on);
   $("#icErr").textContent = !on && ical.errore ? ical.errore : ""; $("#icErr").classList.toggle("hidden", on || !ical.errore);
   if(!on) return;
@@ -7221,6 +7237,16 @@ $("#icMostra").addEventListener("change", async () => {
   const mostra = $$("#icMostra [data-icm]").filter(x => x.checked).map(x => x.dataset.icm);
   if(mostra.length > 4){ toast("Puoi vedere al massimo 4 calendari"); icRender(); return; }
   try { await gcChiama("scegli", { mostra }, "icloud"); } catch(err){ toast("Non riuscito: " + err.message); icRender(); }
+});
+function icSoloApp(c){ return (c.giorniOrdine || []).length && !(c.giro || []).some(e => e.ev) && c.stato !== "NON SERVIBILE"; }
+$("#icCrea").addEventListener("click", async () => {
+  const attivo = !ical.giroCrea, b = $("#icCrea");
+  b.disabled = true; if(attivo) $("#icCreaSt").textContent = "Creo gli eventi nel calendario…";
+  try {
+    const r = await gcChiama("giro/crea", { attivo }, "icloud");
+    toast(!attivo ? "Gli ordini nuovi non andranno più da soli nel calendario" : r.creati ? `Fatto: ${r.creati} ordini messi nel calendario` + (r.rimandati ? ", gli altri arrivano nelle prossime ore" : "") : "Nessun ordine da mettere nel calendario");
+  } catch(err){ toast(err.message, 10000); }
+  finally { b.disabled = false; icRender(); }
 });
 $("#icSync").addEventListener("click", async () => {
   $("#icSync").disabled = true; $("#icSt").className = "gc-st"; $("#icSt").textContent = "Sincronizzo…";
