@@ -2375,7 +2375,9 @@ function subscribe(){
       const p = clienti.find(c => c.id === ch.doc.id), n = ch.doc.data();
       return !p || p.ricontattare !== n.ricontattare || (p.ricontattareOra || "") !== (n.ricontattareOra || "") || (p.ricontattareModo || "") !== (n.ricontattareModo || "") || (p.ricontattareFine || "") !== (n.ricontattareFine || "") || p.nome !== n.nome ||
         (giroCollegato() && (String(p.giorniOrdine || "") !== String(n.giorniOrdine || "") || (p.orarioOrdine || "") !== (n.orarioOrdine || "") || (p.orarioOrdineFine || "") !== (n.orarioOrdineFine || "") ||
-          (p.chiusoDal || "") !== (n.chiusoDal || "") || (p.chiusoAl || "") !== (n.chiusoAl || ""))); })()))) gcPresto();
+          (p.chiusoDal || "") !== (n.chiusoDal || "") || (p.chiusoAl || "") !== (n.chiusoAl || ""))) ||
+        (ical.giroCrea && (String(p.giorniOrdine || "") !== String(n.giorniOrdine || "") || (p.orarioOrdine || "") !== (n.orarioOrdine || "") || (p.stato || "") !== (n.stato || ""))) ||
+        JSON.stringify(p.giro || []) !== JSON.stringify(n.giro || []); })()))) gcPresto();      // v6.48: anche 📞/💼 e orario di un giorno del giro
     clienti = snap.docs.map(d => ({ id: d.id, ...d.data() }));
     migraExClienti();
     renderAll();
@@ -5281,7 +5283,7 @@ function setRender(){
   const t = pref.tema || "", col = pref.colori || {};
   $("#setBody").innerHTML = `
     <section class="set-sez"><h3>Account</h3>
-      <div class="set-acc"><div><small>Accesso effettuato come</small><b>${esc(email || "–")}</b><small>App versione 6.47 (v6.47)</small></div><button class="btn" type="button" id="setEsci">Esci</button></div></section>
+      <div class="set-acc"><div><small>Accesso effettuato come</small><b>${esc(email || "–")}</b><small>App versione 6.48 (v6.48)</small></div><button class="btn" type="button" id="setEsci">Esci</button></div></section>
     <section class="set-sez"><h3>Notifiche su questo dispositivo</h3><div id="setPush"><p class="pv-hint">Controllo…</p></div></section>
     <section class="set-sez" id="setBf"><h3>File del Budget da SharePoint</h3><div id="setBfB"><p class="pv-hint">Controllo…</p></div></section>
     <section class="set-sez hidden" id="setNov"><h3>Novità Marchi da SharePoint</h3><div id="setNovB"><p class="pv-hint">Controllo…</p></div></section>
