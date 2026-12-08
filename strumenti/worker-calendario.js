@@ -664,6 +664,12 @@ export class ICloud {
     if(r.s >= 300) throw new Errore(502, "iCloud non ha salvato l'appuntamento (" + r.s + ")");
     return new URL(url).pathname;
   }
+  async creaGiro(cal, c, x){
+    const url = new URL("giro-" + encodeURIComponent(c.id) + ".ics", cal).toString();
+    const r = await this.dav("PUT", url, x.testo, { "if-none-match": "*" });
+    if(r.s >= 300 && r.s !== 412) throw new Errore(502, "iCloud non ha salvato l'evento del giro (" + r.s + ")");
+    return new URL(url).pathname;                              // 412 = c'è già (memoria persa): si riusa lo stesso file
+  }
   async togli(href){
     const r = await this.dav("DELETE", href);
     if(r.s >= 300 && r.s !== 404 && r.s !== 410) throw new Errore(502, "iCloud non ha tolto l'appuntamento (" + r.s + ")");
@@ -743,7 +749,7 @@ function serieIcs(testo){
     const titolo = icsTesto(e.SUMMARY ? e.SUMMARY.v : "");
     const fe = icsData(e.DTEND), fineOra = s.o && fe && fe.o && fe.d === s.d && fe.o > s.o ? fe.o : "";
     return { uid: e.UID ? e.UID.v : "", titolo, nome: senzaIcone(titolo), modo: modoDi(titolo), giorni: ordinaG(giorni), ora: s.o || "", fine: fineOra,
-      intervallo: +((/INTERVAL=(\d+)/i.exec(e.RRULE.v) || [])[1] || 1), finita: !!(fine && fine[1] < oggiRoma().replace(/-/g, "")) };
+      intervallo: +((/INTERVAL=(\d+)/i.exec(e.RRULE.v) || [])[1] || 1), inizio: s.d, finita: !!(fine && fine[1] < oggiRoma().replace(/-/g, "")) };
   }
   return null;
 }
@@ -825,15 +831,45 @@ function chiaveClienteGiro(c, uid){
   return giorni.length ? chiaveGiro(giorni, ora, voci[0].modo, fine) : "";
 }
 // porta nella scheda i giorni/ora/modo di un evento
+// "ogni N settimane" di prima, quando la serie si cambia dall'app (che non lo conosce)
+const ogniPrima = (giro, uid) => { const v = giro.find(e => e.ev === uid && e.ogni > 1 && e.dal); return v ? { ogni: v.ogni, dal: v.dal } : {}; };
 function giroSuCliente(c, uid, s){
   const giro = Array.isArray(c.giro) ? c.giro : [];
   const prima = giro.filter(e => e.ev === uid).map(e => e.g), altri = giro.filter(e => e.ev !== uid), altriG = new Set(altri.map(e => e.g));
   // le voci dell'evento restano al loro posto: il primo evento abbinato resta il primo (lì vanno i giorni aggiunti nell'app)
-  const nuove = ordinaG(s.giorni).map(g => ({ g, ora: s.ora || "", fine: s.ora && s.fine && s.fine > s.ora ? s.fine : "", modo: s.modo || "", ev: uid })), pos = giro.findIndex(e => e.ev === uid);
+  const nuove = ordinaG(s.giorni).map(g => ({ g, ora: s.ora || "", fine: s.ora && s.fine && s.fine > s.ora ? s.fine : "", modo: s.modo || "", ev: uid,
+    ...(s.intervallo > 1 && s.inizio ? { ogni: s.intervallo, dal: s.inizio } : s.intervallo === undefined ? ogniPrima(giro, uid) : {}) })), pos = giro.findIndex(e => e.ev === uid);
   c.giro = pos < 0 ? [...altri, ...nuove] : [...giro.slice(0, pos).filter(e => e.ev !== uid), ...nuove, ...giro.slice(pos).filter(e => e.ev !== uid)];
   c.giorniOrdine = ordinaG([...(c.giorniOrdine || []).filter(g => !prima.includes(g) || altriG.has(g)), ...s.giorni]);
   if(new Set(c.giro.map(e => e.ev)).size === 1 && s.ora && (!String(c.orarioOrdine || "").trim() || oraNorm(c.orarioOrdine))){ c.orarioOrdine = s.ora; c.orarioOrdineFine = s.fine && s.fine > s.ora ? s.fine : ""; }
   c._giro = true;
+}
+/* ---------- ORDINI DEL GIRO MANCANTI IN iCLOUD (v6.47) ----------
+   Caso SAS Gris (08/12/2026): l'app mostrava gli ordini dei giorni scritti nella scheda (giorniOrdine), ma sull'iPhone c'erano solo le 3 serie
+   collegate. Con icloud.giroCrea acceso (tasto nell'app), per ogni cliente con giorni d'ordine e nessun evento collegato si crea nel calendario
+   degli appuntamenti una serie settimanale "giro-<id>.ics" (icona del modo + nome, ora e fine della scheda, 15 minuti di base, senza ora = tutto
+   il giorno) e la si collega come le altre: da lì vale tutto il giro nei due sensi. */
+const giroDaCreare = c => (c.giorniOrdine || []).length && !(Array.isArray(c.giro) ? c.giro : []).some(e => e.ev) && c.stato !== "NON SERVIBILE";
+export function icsGiroNuovo(c, oggi){
+  const giorni = ordinaG(c.giorniOrdine || []); if(!giorni.length) return null;
+  const voce = (Array.isArray(c.giro) ? c.giro : []).find(e => giorni.includes(e.g)) || {};
+  const ora = oraNorm(voce.ora) || oraNorm(c.orarioOrdine), modo = voce.modo || "";
+  const minuti = o => { const [h, m] = o.split(":").map(Number); return h * 60 + m; }, hm = n => pad(Math.floor(n / 60)) + ":" + pad(n % 60);
+  let fine = ora ? (oraNorm(voce.fine) || oraNorm(c.orarioOrdineFine)) : "";
+  if(ora && (!fine || fine <= ora)) fine = minuti(ora) + 15 < 24 * 60 ? hm(minuti(ora) + 15) : "23:59";
+  let d = oggi; for(let n = 0; n < 7 && !giorni.includes(giornoDi(d)); n++) d = piuGiorni(d, 1);
+  const uid = "giro-" + c.id + "@clienti.malfer.it", dd = d.replace(/-/g, "");
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
+  const nome = String(c.nome || "Cliente").trim(), titolo = (modo ? ICONA[modo] + " " : "") + nome;
+  const L = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Malfer//Clienti//IT", "CALSCALE:GREGORIAN", ...VTZ, "BEGIN:VEVENT",
+    "UID:" + uid, "DTSTAMP:" + stamp, "X-CLIENTI-ID:" + c.id];
+  if(ora) L.push("DTSTART;TZID=Europe/Rome:" + dd + "T" + ora.replace(":", "") + "00", "DTEND;TZID=Europe/Rome:" + dd + "T" + fine.replace(":", "") + "00");
+  else L.push("DTSTART;VALUE=DATE:" + dd, "DTEND;VALUE=DATE:" + piuGiorni(d, 1).replace(/-/g, ""), "TRANSP:TRANSPARENT");
+  L.push("RRULE:FREQ=WEEKLY;BYDAY=" + giorni.map(g => DAYBY[g]).join(","), "SUMMARY:" + esc(titolo));
+  const luogo = [c.indirizzo, c.luogo].filter(Boolean).join(", ");
+  if(luogo) L.push("LOCATION:" + esc(luogo));
+  L.push("END:VEVENT", "END:VCALENDAR");
+  return { uid, testo: L.map(piega).join("\r\n") + "\r\n", s: { giorni, ora, fine: ora ? fine : "", modo, nome, intervallo: 1 } };
 }
 function giroViaDaCliente(c, uid, ancheGiorni){
   const giro = Array.isArray(c.giro) ? c.giro : [];
@@ -1293,6 +1329,21 @@ export async function sincronizzaICloud(env, uid, opz = {}){
 
     // b2) il giro: eventi ricorrenti abbinati ai clienti, nei due sensi
     const giro = I.giro && typeof I.giro === "object" ? I.giro : {}, giroTok = I.giroTok && typeof I.giroTok === "object" ? I.giroTok : {};
+    // ordini del giro che ci sono solo nell'app: si creano in iCloud (giro completo, con icloud.giroCrea acceso)
+    if(I.giroCrea && !opz.leggero && I.calId && calendari.some(c => c.id === I.calId)){
+      if(!clienti.length) clienti = await clientiDi(env, uid, ["storico", "giro"]);
+      const giaUid = new Set(Object.keys(giro));
+      for(const c of clienti){
+        if(!giroDaCreare(c)) continue;
+        const x = icsGiroNuovo(c, oggi); if(!x || giaUid.has(x.uid)) continue;
+        if(!tocca()) continue;
+        const href = await ic.creaGiro(I.calId, c, x);
+        giroSuCliente(c, x.uid, x.s);
+        c.storico = [...(c.storico || []), { d: oggi, t: "Giro messo nel calendario iCloud: " + scrittaGiro(x.s) }];
+        giro[x.uid] = { cal: I.calId, href, cliente: c.id, k: chiaveGiro(x.s.giorni, x.s.ora, x.s.modo, x.s.fine), nome: x.s.nome };
+        stat.creati++;
+      }
+    }
     if(Object.keys(giro).length){
       const cambiatiG = new Map();                                // uid → testo dell'evento, oppure null se cancellato
       for(const cal of [...new Set(Object.values(giro).map(L => L.cal))]){
@@ -1346,6 +1397,19 @@ export async function sincronizzaICloud(env, uid, opz = {}){
         if(await ic.aggiorna(L.href, cambiaSerie(testo, nuovo.giorni, nuovo.ora, nuovo.modo, nuovo.fine), ic.etag && ic.etag.get(L.href))){
           giroSuCliente(c, u, nuovo); L.k = chiaveGiro(nuovo.giorni, nuovo.ora, nuovo.modo, nuovo.fine); stat.cambiati++;
         }
+      }
+      // una volta per serie (v6.47): "ogni 2+ settimane" e inizio nella scheda, per le serie collegate prima che si salvassero
+      if(!opz.leggero) for(const u of Object.keys(giro)){
+        const L = giro[u], c = perTutti.get(L.cliente); if(!c || L.iv) continue;
+        if(!tocca()) continue;
+        const t = (await ic.multiget(L.cal, [L.href])).get(L.href), s = t && serieIcs(t);
+        if(s){
+          const ogni = s.intervallo > 1 ? s.intervallo : 0, dal = ogni ? s.inizio : "";
+          if((c.giro || []).some(e => e.ev === u && ((e.ogni || 0) !== ogni || (e.dal || "") !== dal))){
+            c.giro = c.giro.map(e => { if(e.ev !== u) return e; const { ogni: _o, dal: _d, ...r } = e; return ogni ? { ...r, ogni, dal } : r; }); c._giro = true;
+          }
+        }
+        L.iv = 1;
       }
       // periodo di chiusura del cliente: via le ripetizioni di quei giorni dal calendario (e indietro se la chiusura cambia)
       for(const u of Object.keys(giro)){
@@ -2233,6 +2297,14 @@ export default {
           for(const cal of cals) for(const s of await ic.serie(cal))
             eventi.push({ ...s, calNome: ((I.calendari || []).find(c => c.id === cal) || {}).nome || "", cliente: (I.giro || {})[s.uid] ? I.giro[s.uid].cliente : null });
           return json({ ok: true, eventi: eventi.sort((a, b) => a.nome.localeCompare(b.nome, "it")).slice(0, 400) }, 200, cors);
+        }
+        if(p === "/icloud/giro/crea"){
+          const I = S.icloud;
+          if(!I.calId) return json({ errore: "Scegli prima il calendario degli appuntamenti in iCloud" }, 400, cors);
+          await scrivi(env, [{ percorso: "calendario_segreti/" + uid, campi: ["icloud"], dati: { icloud: { ...I, giroCrea: corpo.attivo !== false } } },
+            { percorso: "utenti/" + uid + "/impostazioni/icloud", campi: ["giroCrea"], dati: { giroCrea: corpo.attivo !== false } }]);
+          const r = corpo.attivo === false ? {} : await sincronizzaICloud(env, uid);
+          return json({ ok: true, creati: r.creati || 0, rimandati: r.rimandati || 0 }, 200, cors);
         }
         if(p === "/icloud/giro/abbina"){
           const I = S.icloud, ic = new ICloud(env, I.user, I.pass, I.home);
